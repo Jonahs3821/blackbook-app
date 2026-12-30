@@ -265,7 +265,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/health") {
       return sendJson(res, 200, {
         ok: true,
-        app: "blackbook.",
+        app: "blackslip.",
         keyConfigured: Boolean(API_KEY),
         time: new Date().toISOString(),
       });

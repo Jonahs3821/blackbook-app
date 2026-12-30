@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>blackbook. — best price, hit chance, edge</title>
+<title>blackslip. — best price, hit chance, edge</title>
 <style>
   :root{
     --bg:#0a0a0a; --panel:#111111; --panel2:#161616; --line:#262626;
@@ -111,7 +111,7 @@
 <body>
 <header>
   <div class="mark" aria-hidden="true"></div>
-  <div><h1>blackbook.</h1><div class="tag">Don't bet the first price you see.</div></div>
+  <div><h1>blackslip.</h1><div class="tag">Don't bet the first price you see.</div></div>
   <span class="live" id="statusBadge">LOADING</span>
 </header>
 
@@ -168,7 +168,7 @@
 </main>
 
 <footer>
-  <strong>21+ only.</strong> blackbook. compares prices and estimates hit chances — it does not place bets and
+  <strong>21+ only.</strong> blackslip. compares prices and estimates hit chances — it does not place bets and
   nothing here is a guaranteed win. Estimated chances are math from market prices, not predictions.
   Pick'em apps (PrizePicks, Underdog, Sleeper, Pick6) pay by entry, not single-bet odds, so cross-app
   comparisons are indicative. Prediction-market prices can involve fees/spread.
@@ -739,7 +739,7 @@ async function load(){
     else { state.props = props.props || []; state.propsError = null; }
   } catch (e) {
     state.games = []; state.props = [];
-    state.propsError = "Could not reach the blackbook. server.";
+    state.propsError = "Could not reach the blackslip. server.";
     $("#statusBadge").textContent = "OFFLINE";
   }
   renderBookFilter();
