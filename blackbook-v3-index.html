@@ -1,0 +1,775 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>blackbook. — best price, hit chance, edge</title>
+<style>
+  :root{
+    --bg:#0a0a0a; --panel:#111111; --panel2:#161616; --line:#262626;
+    --ink:#f2efe9; --muted:#9a978f; --sage:#a8c3a0; --amber:#d9a441; --bad:#c96f5a;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+  .topbar{position:sticky;top:0;background:var(--bg);z-index:20;border-bottom:1px solid var(--line)}
+  /* Collapsing header: on scroll-down the top block folds away to a slim
+     tabs-only bar; on scroll-up it expands back. See the scroll handler. */
+  .topbar .collapsible{overflow:hidden;transition:max-height .28s ease,opacity .18s ease,padding .28s ease}
+  .topbar header.collapsible{max-height:96px}
+  .topbar .chips.collapsible{max-height:150px}
+  .topbar .filterbar.collapsible{max-height:140px}
+  .topbar.collapsed .collapsible{max-height:0;opacity:0;padding-top:0;padding-bottom:0}
+  .topbar.collapsed nav.tabs{padding-top:6px;padding-bottom:6px}
+  header{display:flex;align-items:center;gap:12px;padding:14px 16px 4px}
+  .mark{width:14px;height:22px;background:var(--ink);border-radius:2px;box-shadow:inset -3px 0 0 var(--bg)}
+  h1{font-size:20px;margin:0;letter-spacing:-.02em}
+  .tag{color:var(--muted);font-size:12px}
+  .live{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--sage);border:1px solid var(--line);padding:4px 8px;border-radius:999px;white-space:nowrap}
+  .live.demo{color:var(--amber)}
+  nav.tabs{display:flex;gap:6px;padding:10px 16px 0;flex-wrap:wrap}
+  nav.tabs button, .chips button{background:var(--panel);color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:8px 14px;font-size:14px;cursor:pointer;min-height:40px}
+  nav.tabs button[aria-selected="true"]{background:var(--ink);color:#0a0a0a;font-weight:700;border-color:var(--ink)}
+  .chips{display:flex;gap:6px;padding:10px 16px;flex-wrap:wrap}
+  .chips button{padding:6px 12px;font-size:13px;min-height:36px}
+  .chips button[aria-pressed="true"]{background:var(--panel2);color:var(--ink);border-color:var(--muted)}
+  .filterbar{display:flex;gap:8px;padding:0 16px 12px;flex-wrap:wrap;align-items:center}
+  .filterbar input[type="search"], .filterbar select{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:8px 12px;font-size:14px;min-height:40px;font-family:var(--sans)}
+  .filterbar input[type="search"]{flex:1 1 160px;min-width:140px}
+  .filterbar select{flex:0 1 auto}
+  .filterbar input[type="search"]::placeholder{color:var(--muted)}
+  main{padding:6px 16px 110px;max-width:1200px;margin:0 auto}
+  .grid{display:grid;gap:14px}
+  @media(min-width:900px){.grid.all{grid-template-columns:1fr 1fr 340px;align-items:start}}
+  section h2{font-size:13px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin:14px 0 8px}
+  .row{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:8px}
+  .match{font-weight:700;font-size:15px}
+  .when{color:var(--muted);font-size:12px;font-family:var(--mono)}
+  .sides{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+  .side{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px;text-align:left;color:var(--ink);cursor:pointer;width:100%;min-height:44px}
+  .side:hover{border-color:var(--muted)}
+  .side .team{font-size:13px;color:var(--muted);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .side .price{font-family:var(--mono);font-size:20px;font-weight:700}
+  .side .meta{font-family:var(--mono);font-size:11px;color:var(--muted);display:block;margin-top:2px}
+  .best{color:var(--sage)}
+  .edgepos{color:var(--sage)} .edgeneg{color:var(--bad)}
+  .edgetag{display:inline-block;font-family:var(--mono);font-size:10px;font-weight:700;color:#0a0a0a;background:var(--sage);border-radius:999px;padding:2px 7px;margin-left:6px;vertical-align:2px}
+  .allbooks{margin-top:10px;background:none;border:1px solid var(--line);color:var(--muted);border-radius:999px;padding:6px 12px;cursor:pointer;font-size:12px;min-height:36px}
+  .books{display:none;margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
+  .books.open{display:block}
+  .book{display:flex;justify-content:space-between;gap:8px;font-family:var(--mono);font-size:12px;padding:4px 0;color:var(--muted)}
+  .book b{color:var(--ink);font-weight:600}
+  .altline{font-family:var(--mono);font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin:10px 0 2px}
+  .badge{font-size:10px;border:1px solid var(--line);border-radius:999px;padding:1px 6px;color:var(--muted)}
+  .badge.stale{color:var(--amber);border-color:var(--amber)}
+  .gamehead{display:flex;align-items:center;gap:10px;width:100%;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;color:var(--ink);cursor:pointer;text-align:left;margin:14px 0 8px;min-height:44px}
+  .gamehead .match{flex:1}
+  .gamehead .chev{color:var(--muted);font-family:var(--mono);font-size:13px}
+  .gamebody.hidden{display:none}
+  .empty,.err{color:var(--muted);border:1px dashed var(--line);border-radius:10px;padding:18px;text-align:center;font-size:14px}
+  .err{color:var(--amber)}
+  .slip{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+  .leg{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
+  .leg button{background:none;border:none;color:var(--bad);cursor:pointer;font-size:14px}
+  .totals{font-family:var(--mono);font-size:13px;line-height:1.9;margin-top:10px}
+  .totals b{float:right}
+  .warn{color:var(--amber);font-size:12px;line-height:1.5}
+  .note{color:var(--muted);font-size:12px;line-height:1.5}
+  .modeswitch{display:flex;gap:6px;margin-bottom:12px}
+  .modeswitch button{flex:1;background:var(--panel2);color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:9px 10px;font-size:14px;cursor:pointer;min-height:42px}
+  .modeswitch button[aria-pressed="true"]{background:var(--ink);color:#0a0a0a;font-weight:700;border-color:var(--ink)}
+  .bgroup{margin:12px 0}
+  .bgroup .blabel{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-bottom:6px}
+  .bchips{display:flex;gap:6px;flex-wrap:wrap}
+  .bchips button{background:var(--panel2);color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:7px 12px;font-size:13px;cursor:pointer;min-height:38px}
+  .bchips button[aria-pressed="true"]{background:var(--ink);color:#0a0a0a;font-weight:700;border-color:var(--ink)}
+  .buildbtn{width:100%;background:var(--ink);color:#0a0a0a;font-weight:700;border:none;border-radius:10px;padding:13px;font-size:15px;cursor:pointer;margin-top:6px;min-height:48px}
+  .buildbtn:disabled{opacity:.45;cursor:default}
+  .usebtn{width:100%;background:var(--panel2);color:var(--ink);border:1px solid var(--muted);border-radius:10px;padding:11px;font-size:14px;cursor:pointer;margin-top:10px;min-height:44px}
+  footer{border-top:1px solid var(--line);color:var(--muted);font-size:12px;line-height:1.6;padding:16px;max-width:1200px;margin:0 auto}
+  .hidden{display:none!important}
+  @media(max-width:640px){
+    header{padding:12px 12px 2px}
+    h1{font-size:18px}
+    nav.tabs,.chips{padding-left:12px;padding-right:12px}
+    .filterbar{padding:0 12px 10px}
+    main{padding:4px 12px 100px}
+    .side .price{font-size:18px}
+    .filterbar input[type="search"]{flex:1 1 100%}
+    .filterbar select{flex:1 1 45%}
+  }
+</style>
+</head>
+<body>
+<div class="topbar" id="topbar">
+  <header class="collapsible">
+    <div class="mark" aria-hidden="true"></div>
+    <div><h1>blackbook.</h1><div class="tag">Don't bet the first price you see.</div></div>
+    <span class="live" id="statusBadge">LOADING</span>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button role="tab" data-view="all" aria-selected="true">All together</button>
+    <button role="tab" data-view="games" aria-selected="false">Games</button>
+    <button role="tab" data-view="props" aria-selected="false">Props</button>
+    <button role="tab" data-view="parlay" aria-selected="false">Parlay <span id="legCount"></span></button>
+  </nav>
+
+  <div class="chips collapsible" id="leagueChips" aria-label="League"></div>
+  <div class="chips collapsible hidden" id="marketChips" aria-label="Prop market"></div>
+
+  <div class="filterbar collapsible hidden" id="filterBar" aria-label="Prop filters">
+    <input type="search" id="fSearch" placeholder="Search a player…" autocomplete="off">
+    <select id="fBook" aria-label="Book"></select>
+    <select id="fEdge" aria-label="Minimum edge">
+      <option value="">Any edge</option>
+      <option value="0">Edge 0%+</option>
+      <option value="0.02">Edge 2%+</option>
+      <option value="0.05">Edge 5%+</option>
+    </select>
+  </div>
+</div>
+
+<main>
+  <div class="grid all" id="layout">
+    <section id="gamesPanel"><h2>Games — best moneyline price</h2><div id="games"></div></section>
+    <section id="propsPanel"><h2>Player props — best Over / Under</h2><div id="props"></div></section>
+    <section id="parlayPanel">
+      <h2>Parlay</h2>
+      <div class="modeswitch" role="group" aria-label="Parlay mode">
+        <button id="modeCheck" aria-pressed="true">Check mine</button>
+        <button id="modeBuild" aria-pressed="false">Build me one</button>
+      </div>
+      <div class="slip" id="slip"></div>
+      <div class="slip hidden" id="builder"></div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <strong>21+ only.</strong> blackbook. compares prices and estimates hit chances — it does not place bets and
+  nothing here is a guaranteed win. Estimated chances are math from market prices, not predictions.
+  Pick'em apps (PrizePicks, Underdog, Sleeper, Pick6) pay by entry, not single-bet odds, so cross-app
+  comparisons are indicative. Prediction-market prices can involve fees/spread.
+  Bet responsibly. If gambling stops being fun, call or text <strong>1-800-GAMBLER</strong>.
+</footer>
+
+<script>
+"use strict";
+const LEAGUES = [
+  { key:"americanfootball_nfl", label:"NFL", markets:[["player_anytime_td","Anytime TD"],["player_pass_yds","Pass yds"],["player_rush_yds","Rush yds"],["player_reception_yds","Rec yds"],["player_receptions","Receptions"]] },
+  { key:"basketball_nba", label:"NBA", markets:[["player_points","Points"],["player_rebounds","Rebounds"],["player_assists","Assists"],["player_threes","3s made"],["player_pra","PRA"],["player_ra","Reb + Ast"],["player_pa","Pts + Ast"],["player_pr","Pts + Reb"]] },
+  { key:"icehockey_nhl", label:"NHL", markets:[["player_goal_scorer_anytime","Anytime goal"],["player_goals","Goals"],["player_shots_on_goal","Shots"]] },
+  { key:"soccer_epl", label:"EPL", markets:[["player_goal_scorer_anytime","Anytime scorer"]] },
+];
+const PICKEM = new Set(["prizepicks","underdog","sleeper","pick6"]);
+const STALE_S = 300; // prices older than 5 minutes don't move fair chance
+const state = {
+  view:"all", league:LEAGUES[1], market:"player_points",
+  games:[], props:[], propsError:null, legs:[], meta:{},
+  filters:{ q:"", book:"", minEdge:"" },
+  collapsedGames:new Set(), slipNote:null, parlayMode:"check",
+};
+
+const $ = (s) => document.querySelector(s);
+const fmt = (p) => (p == null || isNaN(p)) ? "—" : (p > 0 ? "+" + p : "" + p);
+const implied = (p) => p == null ? null : (p < 0 ? (-p) / (-p + 100) : 100 / (p + 100));
+const dec = (p) => p == null ? null : (p > 0 ? 1 + p / 100 : 1 + 100 / (-p));
+const toAmerican = (d) => d >= 2 ? Math.round((d - 1) * 100) : Math.round(-100 / (d - 1));
+const pct = (x) => x == null ? "—" : (x * 100).toFixed(1) + "%";
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function median(a){ if(!a.length) return null; const s=[...a].sort((x,y)=>x-y); const m=s.length>>1; return s.length%2 ? s[m] : (s[m-1]+s[m])/2; }
+const isStale = (r) => r.age_seconds != null && r.age_seconds > STALE_S;
+
+/* Normalize every spelling of a combo market to one family key. */
+const FAMILY = {
+  player_points:"points", player_rebounds:"rebounds", player_assists:"assists", player_threes:"threes",
+  player_pra:"pra", player_points_rebounds_assists:"pra", player_pts_rebs_asts:"pra",
+  player_ra:"ra", player_rebounds_assists:"ra", player_rebs_asts:"ra",
+  player_pa:"pa", player_points_assists:"pa", player_pts_asts:"pa",
+  player_pr:"pr", player_points_rebounds:"pr", player_pts_rebs:"pr",
+};
+const FAMILY_LABEL = { points:"Points", rebounds:"Rebounds", assists:"Assists", threes:"3s made",
+  pra:"PRA", ra:"Reb + Ast", pa:"Pts + Ast", pr:"Pts + Reb" };
+function familyOf(r){ return FAMILY[r.market_family] || FAMILY[r.market_key] || r.market_key || ""; }
+function gameKeyOf(r){ return r.canonical_event_id || r.event_id || `${r.away_team} @ ${r.home_team}`; }
+function gameLabelOf(r){ return `${r.away_team} @ ${r.home_team}`; }
+
+/* ---------- Games (moneylines) ---------- */
+function fairChances(game){
+  const sides = {};
+  for (const book of game.bookmakers || []){
+    if (PICKEM.has(book.key)) continue;
+    const m = (book.markets || []).find(m => m.key === "h2h");
+    if (!m) continue;
+    for (const o of m.outcomes || []) (sides[o.name] ||= []).push(implied(o.price));
+  }
+  const med = {}; let total = 0;
+  for (const [name, vals] of Object.entries(sides)){ med[name] = median(vals.filter(v => v != null)); total += med[name] || 0; }
+  const fair = {};
+  for (const name of Object.keys(med)) fair[name] = total > 0 ? med[name] / total : null;
+  return fair;
+}
+function bestPrices(game){
+  const best = {};
+  for (const book of game.bookmakers || []){
+    const m = (book.markets || []).find(m => m.key === "h2h");
+    if (!m) continue;
+    for (const o of m.outcomes || []){
+      if (!best[o.name] || o.price > best[o.name].price)
+        best[o.name] = { price:o.price, book:book.title || book.key, key:book.key };
+    }
+  }
+  return best;
+}
+function gameMaxEdge(g){
+  const fair = fairChances(g), best = bestPrices(g);
+  let max = null;
+  for (const team of Object.keys(best)){
+    const f = fair[team];
+    if (f == null) continue;
+    const e = f * dec(best[team].price) - 1;
+    if (max == null || e > max) max = e;
+  }
+  return max;
+}
+
+function renderGames(){
+  const el = $("#games");
+  if (!state.games.length){ el.innerHTML = '<div class="empty">No games listed right now for this league.</div>'; return; }
+  const sorted = [...state.games].sort((a,b) => (gameMaxEdge(b) ?? -Infinity) - (gameMaxEdge(a) ?? -Infinity));
+  el.innerHTML = sorted.map((g, gi) => {
+    const fair = fairChances(g), best = bestPrices(g);
+    const when = g.commence_time ? new Date(g.commence_time).toLocaleString([], {weekday:"short", hour:"numeric", minute:"2-digit"}) : "";
+    const gk = `${g.away_team} @ ${g.home_team}`;
+    const sides = [g.away_team, g.home_team].filter(Boolean).map(team => {
+      const b = best[team]; if (!b) return "";
+      const f = fair[team];
+      const edge = f != null ? f * dec(b.price) - 1 : null;
+      return `<button class="side" data-leg='${esc(JSON.stringify({label:`${team} ML`, detail:`${gk} · ${b.book}`, price:b.price, fair:f, gameKey:gk}))}'>
+        <span class="team">${esc(team)}</span>
+        <span class="price best">${fmt(b.price)}</span>
+        <span class="meta">${esc(b.book)} · hit ≈ ${pct(f)}${edge != null ? ` · <span class="${edge>=0?"edgepos":"edgeneg"}">edge ${edge>=0?"+":""}${(edge*100).toFixed(1)}%</span>` : ""}</span>${edge != null && edge >= 0.02 ? `<span class="edgetag">+${(edge*100).toFixed(1)}% edge</span>` : ""}
+      </button>`;
+    }).join("");
+    const books = (g.bookmakers || []).map(book => {
+      const m = (book.markets || []).find(m => m.key === "h2h"); if (!m) return "";
+      const prices = (m.outcomes || []).map(o => `${esc(o.name.split(" ").pop())} <b>${fmt(o.price)}</b>`).join(" · ");
+      const type = PICKEM.has(book.key) ? "Pick'em" : (book.key === "polymarket" ? "Prediction" : ["novig","prophetx","sxbet"].includes(book.key) ? "Exchange" : "");
+      return `<div class="book"><span>${esc(book.title || book.key)} ${type ? `<span class="badge">${type}</span>` : ""}</span><span>${prices}</span></div>`;
+    }).join("");
+    return `<div class="row">
+      <div class="match">${esc(g.away_team)} @ ${esc(g.home_team)}</div>
+      <div class="when">${esc(when)} · ${(g.bookmakers||[]).length} sources</div>
+      <div class="sides">${sides}</div>
+      <button class="allbooks" data-toggle="${gi}">All books</button>
+      <div class="books" id="books-${gi}">${books}</div>
+    </div>`;
+  }).join("");
+  wireRows(el);
+}
+
+/* ---------- Props: grouping, fair chance, best price ---------- */
+/* One group per player + market family. The main line is the row shown;
+   alternate lines live inside the expansion, grouped by line, books nested. */
+function groupPropRows(rows){
+  const byPlayer = new Map();
+  for (const r of rows){
+    if (!r.player) continue;
+    const fam = familyOf(r);
+    const pk = `${gameKeyOf(r)}|${r.player}|${fam}`;
+    if (!byPlayer.has(pk)) byPlayer.set(pk, {
+      player:r.player, family:fam, gameKey:gameKeyOf(r), gameLabel:gameLabelOf(r),
+      commence:r.commence_time || null, lines:new Map(),
+    });
+    const g = byPlayer.get(pk);
+    const lk = String(r.line);
+    if (!g.lines.has(lk)) g.lines.set(lk, []);
+    g.lines.get(lk).push(r);
+  }
+  const groups = [];
+  for (const g of byPlayer.values()){
+    // Main line: a line flagged is_main_line, else the line with the most books.
+    let mainLine = null, mainScore = -1;
+    for (const [lk, lrows] of g.lines){
+      const score = (lrows.some(r => r.is_main_line) ? 1000 : 0) + new Set(lrows.map(r => r.bookmaker)).size;
+      if (score > mainScore){ mainScore = score; mainLine = lk; }
+    }
+    g.mainLine = mainLine;
+    g.mainRows = g.lines.get(mainLine) || [];
+    groups.push(g);
+  }
+  return groups;
+}
+
+/* Fair chance + best prices for one player/market/line, from sportsbook rows
+   only. Pick'em rows never move fair chance and are never the board price. */
+function lineStats(lrows, bookFilter){
+  const books = lrows.filter(r => !PICKEM.has(r.bookmaker));
+  const scoped = bookFilter ? books.filter(r => r.bookmaker === bookFilter) : books;
+  const complete = scoped.filter(r => r.over_price != null && r.under_price != null);
+  const fresh = complete.filter(r => !isStale(r));
+  const fairRows = fresh.length ? fresh : complete;
+  const fairOver = median(fairRows.map(r => {
+    const o = implied(r.over_price), u = implied(r.under_price);
+    return o / (o + u);
+  }));
+  const pricePool = (side) => {
+    const withPrice = scoped.filter(r => r[side] != null);
+    const freshP = withPrice.filter(r => !isStale(r));
+    return (freshP.length ? freshP : withPrice).sort((a,b) => b[side] - a[side])[0] || null;
+  };
+  const bestOverRow = pricePool("over_price");
+  const bestUnderRow = pricePool("under_price");
+  const edgeOf = (fair, price) => (fair != null && price != null) ? fair * dec(price) - 1 : null;
+  return {
+    fairOver,
+    fairUnder: fairOver != null ? 1 - fairOver : null,
+    bestOverRow, bestUnderRow,
+    edgeOver: edgeOf(fairOver, bestOverRow?.over_price),
+    edgeUnder: edgeOf(fairOver != null ? 1 - fairOver : null, bestUnderRow?.under_price),
+    twoSidedBooks: fairRows.length,
+    hasPickem: lrows.some(r => PICKEM.has(r.bookmaker)),
+  };
+}
+function groupMaxEdge(g){
+  const s = lineStats(g.mainRows, state.filters.book);
+  return Math.max(s.edgeOver ?? -Infinity, s.edgeUnder ?? -Infinity);
+}
+
+function bookLine(r){
+  const badges = `${PICKEM.has(r.bookmaker) ? ' <span class="badge">Pick\'em</span>' : ""}${isStale(r) ? ' <span class="badge stale">stale</span>' : ""}`;
+  return `<div class="book"><span>${esc(r.bookmaker_title || r.bookmaker)}${badges}</span><span>O <b>${fmt(r.over_price)}</b> · U <b>${fmt(r.under_price)}</b></span></div>`;
+}
+
+function renderProps(){
+  const el = $("#props");
+  if (state.propsError){ el.innerHTML = `<div class="err">${esc(state.propsError)}</div>`; return; }
+  if (!state.props.length){ el.innerHTML = '<div class="empty">No props listed right now for this market.</div>'; return; }
+  const { q, book, minEdge } = state.filters;
+  const minE = minEdge === "" ? null : Number(minEdge);
+
+  // Group by game first, then one row per player + market inside the game.
+  const byGame = new Map();
+  for (const g of groupPropRows(state.props)){
+    if (q && !g.player.toLowerCase().includes(q)) continue;
+    if (book && !g.mainRows.some(r => r.bookmaker === book) &&
+        ![...g.lines.values()].some(lrows => lrows.some(r => r.bookmaker === book))) continue;
+    const s = lineStats(g.mainRows, book);
+    const maxE = Math.max(s.edgeOver ?? -Infinity, s.edgeUnder ?? -Infinity);
+    if (minE != null && !(maxE >= minE)) continue;
+    g._stats = s; g._maxEdge = maxE;
+    if (!byGame.has(g.gameKey)) byGame.set(g.gameKey, { label:g.gameLabel, commence:g.commence, groups:[] });
+    byGame.get(g.gameKey).groups.push(g);
+  }
+  if (!byGame.size){ el.innerHTML = '<div class="empty">No props match those filters.</div>'; return; }
+
+  const gamesSorted = [...byGame.entries()].sort((a,b) =>
+    String(a[1].commence || "").localeCompare(String(b[1].commence || "")));
+  el.innerHTML = gamesSorted.map(([gk, game], gi) => {
+    game.groups.sort((a,b) => (b._maxEdge ?? -Infinity) - (a._maxEdge ?? -Infinity));
+    const when = game.commence ? new Date(game.commence).toLocaleString([], {weekday:"short", hour:"numeric", minute:"2-digit"}) : "";
+    const collapsed = state.collapsedGames.has(gk);
+    const rowsHtml = game.groups.map((g, ri) => {
+      const s = g._stats;
+      const marketLabel = FAMILY_LABEL[g.family] || state.market;
+      const sideBtn = (label, row, price, fair, edge) => {
+        if (!row) {
+          return s.hasPickem && !book
+            ? `<div class="side" aria-disabled="true"><span class="team">${label} ${esc(g.mainLine)}</span><span class="meta">pick'em only · entry payout</span></div>` : "";
+        }
+        const leg = { label:`${g.player} ${label} ${g.mainLine} ${marketLabel}`, detail:`${row.bookmaker_title || row.bookmaker} · ${g.gameLabel}`,
+          price, fair, player:g.player, family:g.family, gameKey:g.gameKey, side:label };
+        return `<button class="side" data-leg='${esc(JSON.stringify(leg))}'>
+          <span class="team">${label} ${esc(g.mainLine)}</span>
+          <span class="price best">${fmt(price)}</span>
+          <span class="meta">${esc(row.bookmaker_title || row.bookmaker)} · hit ≈ ${pct(fair)}${edge != null ? ` · <span class="${edge>=0?"edgepos":"edgeneg"}">edge ${edge>=0?"+":""}${(edge*100).toFixed(1)}%</span>` : ""}</span>${edge != null && edge >= 0.02 ? `<span class="edgetag">+${(edge*100).toFixed(1)}% edge</span>` : ""}
+        </button>`;
+      };
+      const mainBooks = [...g.mainRows].sort((a,b) => String(a.bookmaker).localeCompare(String(b.bookmaker))).map(bookLine).join("");
+      const altHtml = [...g.lines.entries()].filter(([lk]) => lk !== g.mainLine)
+        .sort((a,b) => Number(a[0]) - Number(b[0]))
+        .map(([lk, lrows]) => `<div class="altline">Alt line ${esc(lk)}</div>` +
+          [...lrows].sort((a,b) => String(a.bookmaker).localeCompare(String(b.bookmaker))).map(bookLine).join("")).join("");
+      const bid = `g${gi}p${ri}`;
+      return `<div class="row">
+        <div class="match">${esc(g.player)} <span class="badge">${esc(marketLabel)}</span></div>
+        <div class="when">line ${esc(g.mainLine)} · ${new Set(g.mainRows.map(r => r.bookmaker)).size} books${s.hasPickem ? " · also on pick'em (entry payout)" : ""}</div>
+        <div class="sides">${sideBtn("Over", s.bestOverRow, s.bestOverRow?.over_price, s.fairOver, s.edgeOver)}${sideBtn("Under", s.bestUnderRow, s.bestUnderRow?.under_price, s.fairUnder, s.edgeUnder)}</div>
+        <button class="allbooks" data-toggle="${bid}">All books</button>
+        <div class="books" id="books-${bid}">${mainBooks}${altHtml}</div>
+      </div>`;
+    }).join("");
+    return `<button class="gamehead" data-game="${esc(gk)}" aria-expanded="${String(!collapsed)}">
+        <span class="match">${esc(game.label)}</span>
+        <span class="when">${esc(when)}</span>
+        <span class="chev">${collapsed ? "▸" : "▾"}</span>
+      </button>
+      <div class="gamebody ${collapsed ? "hidden" : ""}" id="gamebody-${gi}">${rowsHtml}</div>`;
+  }).join("");
+  wireRows(el);
+  el.querySelectorAll("[data-game]").forEach(btn => btn.onclick = () => {
+    const gk = btn.dataset.game;
+    if (state.collapsedGames.has(gk)) state.collapsedGames.delete(gk); else state.collapsedGames.add(gk);
+    renderProps();
+  });
+}
+
+function wireRows(root){
+  root.querySelectorAll("[data-toggle]").forEach(btn => btn.onclick = () => {
+    document.getElementById("books-" + btn.dataset.toggle)?.classList.toggle("open");
+  });
+  root.querySelectorAll("[data-leg]").forEach(btn => btn.onclick = () => addLeg(JSON.parse(btn.dataset.leg)));
+}
+
+/* One leg per player on a hand-built slip too (approved hard rule). */
+function addLeg(leg){
+  if (state.legs.some(l => l.label === leg.label)) { state.slipNote = "That leg is already on your slip."; renderSlip(); return; }
+  if (leg.player && state.legs.some(l => l.player && l.player === leg.player)){
+    state.slipNote = `One leg per player — ${leg.player} is already on your slip.`;
+    renderSlip(); return;
+  }
+  state.slipNote = null;
+  state.legs.push(leg);
+  renderSlip();
+}
+
+/* ---------- Parlay: Check mine ---------- */
+function slipMath(legs){
+  let d = 1, fair = 1, hasFair = true;
+  for (const l of legs){
+    d *= dec(l.price);
+    if (l.fair != null) fair *= l.fair; else hasFair = false;
+  }
+  return { dec:d, fair: hasFair ? fair : null, american: toAmerican(d),
+    payout: 10 * d, ev: hasFair ? fair * 10 * d - 10 : null };
+}
+function sameGameWarn(legs){
+  const seen = new Map();
+  for (const l of legs){ if (l.gameKey) seen.set(l.gameKey, (seen.get(l.gameKey) || 0) + 1); }
+  return [...seen.values()].some(n => n >= 2);
+}
+function totalsHtml(m){
+  return `<div class="totals">
+    Combined odds <b>${fmt(m.american)}</b><br>
+    Est. hit chance <b>${m.fair != null ? pct(m.fair) : "—"}</b><br>
+    $10 pays <b>$${m.payout.toFixed(2)}</b><br>
+    Expected value <b class="${m.ev != null && m.ev >= 0 ? "edgepos" : "edgeneg"}">${m.ev != null ? (m.ev >= 0 ? "+" : "−") + "$" + Math.abs(m.ev).toFixed(2) : "—"}</b>
+  </div>`;
+}
+
+function renderSlip(){
+  $("#legCount").textContent = state.legs.length ? `(${state.legs.length})` : "";
+  const el = $("#slip");
+  const note = state.slipNote ? `<p class="warn">${esc(state.slipNote)}</p>` : "";
+  if (!state.legs.length){
+    el.innerHTML = note + '<div class="empty">Tap any price to add a leg.<br>The truth-checker shows combined odds, estimated hit chance, and payout.</div>';
+    return;
+  }
+  const m = slipMath(state.legs);
+  el.innerHTML = note +
+    state.legs.map((l, i) => `<div class="leg"><span><b>${esc(l.label)}</b> ${fmt(l.price)}<br><span style="color:var(--muted)">${esc(l.detail)}</span></span><button data-remove="${i}" aria-label="Remove leg">✕</button></div>`).join("") +
+    totalsHtml(m) +
+    (sameGameWarn(state.legs) ? '<p class="warn">Same-game legs: legs from the same game tend to rise and fall together, so the true hit chance is likely lower than this estimate.</p>' : "") +
+    `<p class="note">Estimate from market prices — not a guarantee. Most parlays lose; the longer the slip, the lower the hit chance.</p>`;
+  el.querySelectorAll("[data-remove]").forEach(b => b.onclick = () => { state.legs.splice(+b.dataset.remove, 1); renderSlip(); });
+}
+
+/* ---------- Parlay: Build me one (NBA only in v1) ---------- */
+const BUILDER_MARKETS = [["player_points","Points"],["player_rebounds","Rebounds"],["player_assists","Assists"],["player_threes","3s made"],["player_pra","PRA"],["player_ra","Reb + Ast"],["player_pa","Pts + Ast"],["player_pr","Pts + Reb"]];
+const BUILDER_TARGETS = [200, 400, 600, 1000, 2000, 4000, 6000];
+const builder = {
+  legs: 3, target: 600, goal: "edge",
+  markets: new Set(["player_points", "player_pra"]),
+  games: new Set(),           // empty = all games
+  data: new Map(),             // market -> { rows, fetchedAt }
+  result: null, busy: false,
+};
+
+async function ensureBuilderData(){
+  const jobs = [];
+  for (const mk of builder.markets){
+    const hit = builder.data.get(mk);
+    if (hit && Date.now() - hit.fetchedAt < 120_000) continue; // respect the server cache window
+    jobs.push(fetch(`/api/props?sport=basketball_nba&market=${mk}`)
+      .then(async r => { const j = await r.json(); if (r.ok) builder.data.set(mk, { rows: j.props || [], fetchedAt: Date.now() }); })
+      .catch(() => {}));
+  }
+  if (jobs.length) await Promise.all(jobs);
+}
+function builderGames(){
+  const seen = new Map();
+  for (const { rows } of builder.data.values())
+    for (const r of rows) if (!seen.has(gameKeyOf(r))) seen.set(gameKeyOf(r), { label: gameLabelOf(r), commence: r.commence_time || "" });
+  return [...seen.entries()].map(([key, v]) => ({ key, ...v }))
+    .sort((a,b) => String(a.commence).localeCompare(String(b.commence)));
+}
+
+/* Candidates: one per player + market + side, main line only, fair chance from
+   complete two-sided sportsbook rows (median no-vig), trust floor of 2 such
+   rows. Pick'em rows never count. */
+function builderCandidates(){
+  const out = [];
+  for (const [mk, { rows }] of builder.data){
+    if (!builder.markets.has(mk)) continue;
+    for (const g of groupPropRows(rows)){
+      if (builder.games.size && !builder.games.has(g.gameKey)) continue;
+      const s = lineStats(g.mainRows, "");
+      if (s.twoSidedBooks < 2 || s.fairOver == null) continue;
+      const base = { player: g.player, family: g.family, gameKey: g.gameKey, gameLabel: g.gameLabel, line: g.mainLine };
+      if (s.bestOverRow) out.push({ ...base, side:"Over", price:s.bestOverRow.over_price,
+        book:s.bestOverRow.bookmaker_title || s.bestOverRow.bookmaker, fair:s.fairOver,
+        edge: s.fairOver * dec(s.bestOverRow.over_price) - 1 });
+      if (s.bestUnderRow) out.push({ ...base, side:"Under", price:s.bestUnderRow.under_price,
+        book:s.bestUnderRow.bookmaker_title || s.bestUnderRow.bookmaker, fair:s.fairUnder,
+        edge: s.fairUnder * dec(s.bestUnderRow.under_price) - 1 });
+    }
+  }
+  return out;
+}
+
+function searchSlip(cands, n, target, goal){
+  const ranked = [...cands].sort((a,b) => goal === "edge" ? b.edge - a.edge : b.fair - a.fair).slice(0, 30);
+  const targetDec = dec(target);
+  const score = (legs) => {
+    let d = 1, f = 1;
+    for (const l of legs){ d *= dec(l.price); f *= l.fair; }
+    return goal === "edge" ? f * d - 1 : f;
+  };
+  let bestIn = null, bestInScore = -Infinity, bestClose = null, bestCloseDist = Infinity, bestCloseScore = -Infinity;
+  const chosen = [], usedPlayers = new Set();
+  (function dfs(start){
+    if (chosen.length === n){
+      let d = 1; for (const l of chosen) d *= dec(l.price);
+      const sc = score(chosen);
+      if (d >= targetDec && d <= targetDec * 1.25){
+        if (sc > bestInScore){ bestInScore = sc; bestIn = [...chosen]; }
+      }
+      const dist = Math.abs(Math.log(d / targetDec));
+      if (dist < bestCloseDist - 1e-9 || (Math.abs(dist - bestCloseDist) <= 1e-9 && sc > bestCloseScore)){
+        bestCloseDist = dist; bestCloseScore = sc; bestClose = [...chosen];
+      }
+      return;
+    }
+    for (let i = start; i < ranked.length; i++){
+      const c = ranked[i];
+      if (usedPlayers.has(c.player)) continue;      // hard rule: one leg per player
+      if (chosen.some(l => l.player === c.player && l.family === c.family && l.side === c.side)) continue;
+      usedPlayers.add(c.player); chosen.push(c);
+      dfs(i + 1);
+      chosen.pop(); usedPlayers.delete(c.player);
+    }
+  })(0);
+  if (bestIn) return { legs: bestIn, closest: false };
+  if (bestClose) return { legs: bestClose, closest: true };
+  return null;
+}
+
+function verdictHtml(m){
+  const oneIn = m.fair != null && m.fair > 0 ? Math.max(1, Math.round(1 / m.fair)) : null;
+  const missOf10 = m.fair != null ? Math.round((1 - m.fair) * 10) : null;
+  let v;
+  if (m.ev != null && m.ev >= 0)
+    v = `On the market's own math, this slip is priced a little better than fair. That's an edge on paper, not a promise — a slip like this is still estimated to lose about ${missOf10} times out of 10.`;
+  else
+    v = `The books' math says this slip is priced worse than fair — you'd be paying for the payout. Estimated chance is about 1 in ${oneIn}.`;
+  if (m.fair != null && m.fair < 0.10) v += " This is a long shot. Every leg has to hit.";
+  return `<p class="note">${esc(v)}</p>`;
+}
+
+function renderBuilder(){
+  const el = $("#builder");
+  const isNBA = state.league.key === "basketball_nba";
+  const games = builderGames();
+  const chipRow = (items, isOn, attr) => items.map(([v, label]) =>
+    `<button data-${attr}="${esc(v)}" aria-pressed="${String(isOn(v))}">${esc(label)}</button>`).join("");
+  el.innerHTML = `
+    ${isNBA ? "" : '<p class="warn">Build me one is NBA-only for now — switch the league to NBA to use it. Check mine works for every league.</p>'}
+    <div class="bgroup"><div class="blabel">Legs</div><div class="bchips">
+      ${[2,3,4,5].map(n => `<button data-blegs="${n}" aria-pressed="${String(builder.legs === n)}">${n}</button>`).join("")}
+    </div></div>
+    <div class="bgroup"><div class="blabel">Target payout</div><div class="bchips">
+      ${BUILDER_TARGETS.map(t => `<button data-btarget="${t}" aria-pressed="${String(builder.target === t)}">+${t}</button>`).join("")}
+    </div></div>
+    <div class="bgroup"><div class="blabel">Goal</div><div class="bchips">
+      <button data-bgoal="edge" aria-pressed="${String(builder.goal === "edge")}">Best edge</button>
+      <button data-bgoal="chance" aria-pressed="${String(builder.goal === "chance")}">Highest hit chance</button>
+    </div></div>
+    <div class="bgroup"><div class="blabel">Prop types</div><div class="bchips">
+      ${chipRow(BUILDER_MARKETS, v => builder.markets.has(v), "bmarket")}
+    </div></div>
+    <div class="bgroup"><div class="blabel">Games</div><div class="bchips">
+      <button data-ballgames="1" aria-pressed="${String(builder.games.size === 0)}">All games</button>
+      ${games.map(g => `<button data-bgame="${esc(g.key)}" aria-pressed="${String(builder.games.has(g.key))}">${esc(g.label)}</button>`).join("") || '<span class="note">Game list loads with the props.</span>'}
+    </div></div>
+    <button class="buildbtn" id="buildBtn" ${isNBA && !builder.busy ? "" : "disabled"}>${builder.busy ? "Building…" : "Build me one"}</button>
+    <div id="buildResult">${builder.result ? builderResultHtml(builder.result) : ""}</div>`;
+  el.querySelectorAll("[data-blegs]").forEach(b => b.onclick = () => { builder.legs = +b.dataset.blegs; renderBuilder(); });
+  el.querySelectorAll("[data-btarget]").forEach(b => b.onclick = () => { builder.target = +b.dataset.btarget; renderBuilder(); });
+  el.querySelectorAll("[data-bgoal]").forEach(b => b.onclick = () => { builder.goal = b.dataset.bgoal; renderBuilder(); });
+  el.querySelectorAll("[data-bmarket]").forEach(b => b.onclick = async () => {
+    const mk = b.dataset.bmarket;
+    if (builder.markets.has(mk)){ if (builder.markets.size > 1) builder.markets.delete(mk); }
+    else builder.markets.add(mk);
+    builder.result = null;
+    await ensureBuilderData();
+    renderBuilder();
+  });
+  el.querySelectorAll("[data-ballgames]").forEach(b => b.onclick = () => { builder.games.clear(); renderBuilder(); });
+  el.querySelectorAll("[data-bgame]").forEach(b => b.onclick = () => {
+    const k = b.dataset.bgame;
+    if (builder.games.has(k)) builder.games.delete(k); else builder.games.add(k);
+    renderBuilder();
+  });
+  const bb = el.querySelector("#buildBtn");
+  if (bb) bb.onclick = runBuild;
+  const use = el.querySelector("#useSlip");
+  if (use) use.onclick = () => {
+    state.legs = builder.result.legs.map(c => ({
+      label: `${c.player} ${c.side} ${c.line} ${FAMILY_LABEL[c.family] || ""}`.trim(),
+      detail: `${c.book} · ${c.gameLabel}`, price: c.price, fair: c.fair,
+      player: c.player, family: c.family, gameKey: c.gameKey, side: c.side,
+    }));
+    state.slipNote = null;
+    setParlayMode("check");
+    renderSlip();
+  };
+}
+
+function builderResultHtml(res){
+  const m = slipMath(res.legs);
+  const when = new Date().toLocaleTimeString([], { hour:"numeric", minute:"2-digit" });
+  return `
+    ${res.closest ? '<p class="warn">No slip landed in the target window — this is the closest one I could build.</p>' : ""}
+    ${res.legs.map(c => `<div class="leg"><span><b>${esc(c.player)} ${esc(c.side)} ${esc(c.line)} ${esc(FAMILY_LABEL[c.family] || "")}</b> ${fmt(c.price)}<br><span style="color:var(--muted)">${esc(c.book)} · ${esc(c.gameLabel)} · hit ≈ ${pct(c.fair)}</span></span></div>`).join("")}
+    ${totalsHtml(m)}
+    ${sameGameWarn(res.legs) ? '<p class="warn">Same-game legs: legs from the same game tend to rise and fall together, so the true hit chance is likely lower than this estimate.</p>' : ""}
+    <p class="note">Picked for ${builder.goal === "edge" ? "best edge" : "highest hit chance"} · Prices as of ${esc(when)}</p>
+    ${verdictHtml(m)}
+    <button class="usebtn" id="useSlip">Use this slip in Check mine</button>`;
+}
+
+async function runBuild(){
+  builder.busy = true; renderBuilder();
+  await ensureBuilderData();
+  const cands = builderCandidates();
+  builder.result = cands.length >= builder.legs ? searchSlip(cands, builder.legs, builder.target, builder.goal) : null;
+  builder.busy = false;
+  renderBuilder();
+  if (!builder.result){
+    $("#buildResult").innerHTML = '<div class="empty">Not enough priced props to build that slip right now. Try fewer legs or more prop types.</div>';
+  }
+}
+
+function setParlayMode(mode){
+  state.parlayMode = mode;
+  $("#modeCheck").setAttribute("aria-pressed", String(mode === "check"));
+  $("#modeBuild").setAttribute("aria-pressed", String(mode === "build"));
+  $("#slip").classList.toggle("hidden", mode !== "check");
+  $("#builder").classList.toggle("hidden", mode !== "build");
+  if (mode === "build"){ ensureBuilderData().then(renderBuilder); renderBuilder(); }
+}
+$("#modeCheck").onclick = () => setParlayMode("check");
+$("#modeBuild").onclick = () => setParlayMode("build");
+
+/* ---------- Loading, chips, filters, views ---------- */
+async function load(){
+  $("#statusBadge").textContent = "LOADING";
+  try {
+    const [oddsRes, propsRes] = await Promise.all([
+      fetch(`/api/odds?sport=${state.league.key}`),
+      fetch(`/api/props?sport=${state.league.key}&market=${state.market}`),
+    ]);
+    const odds = await oddsRes.json();
+    state.games = odds.games || [];
+    state.meta = odds.meta || {};
+    const badge = $("#statusBadge");
+    badge.textContent = state.meta.source === "keyed" ? "LIVE" : "LIVE · PREVIEW";
+    badge.classList.toggle("demo", state.meta.source !== "keyed");
+    const props = await propsRes.json();
+    if (!propsRes.ok){ state.props = []; state.propsError = props.hint || props.error || "Props unavailable."; }
+    else { state.props = props.props || []; state.propsError = null; }
+  } catch (e) {
+    state.games = []; state.props = [];
+    state.propsError = "Could not reach the blackbook. server.";
+    $("#statusBadge").textContent = "OFFLINE";
+  }
+  renderBookFilter();
+  renderGames(); renderProps(); renderSlip();
+  if (state.parlayMode === "build") renderBuilder();
+}
+
+function renderBookFilter(){
+  const sel = $("#fBook");
+  const books = new Map();
+  for (const r of state.props) if (r.bookmaker) books.set(r.bookmaker, r.bookmaker_title || r.bookmaker);
+  const cur = state.filters.book;
+  sel.innerHTML = '<option value="">All books</option>' +
+    [...books.entries()].sort((a,b) => a[1].localeCompare(b[1]))
+      .map(([k, t]) => `<option value="${esc(k)}" ${k === cur ? "selected" : ""}>${esc(t)}</option>`).join("");
+  if (cur && !books.has(cur)) state.filters.book = "";
+}
+$("#fSearch").addEventListener("input", (e) => { state.filters.q = e.target.value.trim().toLowerCase(); renderProps(); });
+$("#fBook").addEventListener("change", (e) => { state.filters.book = e.target.value; renderProps(); });
+$("#fEdge").addEventListener("change", (e) => { state.filters.minEdge = e.target.value; renderProps(); });
+
+function renderChips(){
+  $("#leagueChips").innerHTML = LEAGUES.map(l =>
+    `<button data-league="${l.key}" aria-pressed="${l.key === state.league.key}">${l.label}</button>`).join("");
+  $("#leagueChips").querySelectorAll("button").forEach(b => b.onclick = () => {
+    state.league = LEAGUES.find(l => l.key === b.dataset.league);
+    state.market = state.league.markets[0][0];
+    renderChips(); load();
+  });
+  $("#marketChips").innerHTML = state.league.markets.map(([k, label]) =>
+    `<button data-market="${k}" aria-pressed="${k === state.market}">${label}</button>`).join("");
+  $("#marketChips").querySelectorAll("button").forEach(b => b.onclick = () => {
+    state.market = b.dataset.market; renderChips(); load();
+  });
+}
+
+function setView(view){
+  state.view = view;
+  expandTopbar(); // switching tabs always brings the full header/filters back
+  document.querySelectorAll("nav.tabs button").forEach(b =>
+    b.setAttribute("aria-selected", String(b.dataset.view === view)));
+  $("#gamesPanel").classList.toggle("hidden", !(view === "all" || view === "games"));
+  $("#propsPanel").classList.toggle("hidden", !(view === "all" || view === "props"));
+  $("#parlayPanel").classList.toggle("hidden", !(view === "all" || view === "parlay"));
+  $("#marketChips").classList.toggle("hidden", !(view === "all" || view === "props"));
+  $("#filterBar").classList.toggle("hidden", !(view === "all" || view === "props"));
+  $("#layout").classList.toggle("all", view === "all");
+}
+document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => setView(b.dataset.view));
+
+/* ---------- Collapsing header ----------
+   Scroll down into the list: the header, chips and filters fold away and the
+   sticky bar shrinks to just the tabs. Scroll up (or reach the top): the full
+   block comes back. Small dead-zone so tiny jitters don't flap it. */
+const topbarEl = $("#topbar");
+let lastScrollY = window.scrollY, scrollTicking = false;
+function expandTopbar(){
+  topbarEl.classList.remove("collapsed");
+  lastScrollY = window.scrollY;
+}
+function onScroll(){
+  const y = window.scrollY;
+  const dy = y - lastScrollY;
+  if (y <= 80) topbarEl.classList.remove("collapsed");
+  else if (dy > 4) topbarEl.classList.add("collapsed");
+  else if (dy < -4) topbarEl.classList.remove("collapsed");
+  lastScrollY = y;
+  scrollTicking = false;
+}
+window.addEventListener("scroll", () => {
+  if (!scrollTicking){ scrollTicking = true; requestAnimationFrame(onScroll); }
+}, { passive:true });
+
+renderChips();
+setView("all");
+renderBuilder();
+load();
+</script>
+</body>
+</html>
