@@ -1,0 +1,17 @@
+# Render Blueprint for blackbook.
+# Deploy: Render dashboard -> New -> Blueprint -> point at this repo/folder.
+# Render will prompt for PARLAY_API_KEY (sync: false = entered in dashboard,
+# never stored in this file). PORT is provided by Render automatically.
+services:
+  - type: web
+    name: blackbook
+    runtime: node
+    plan: starter
+    buildCommand: ""
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: PARLAY_API_KEY
+        sync: false
+      - key: NODE_VERSION
+        value: "20"

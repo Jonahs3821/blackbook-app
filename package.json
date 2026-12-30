@@ -1,0 +1,1 @@
+{"description":"Matte black odds board for 21+ bettors. Zero dependencies; Node standard library only.","engines":{"node":">=18"},"name":"blackbook-app","private":true,"scripts":{"start":"node server.js"},"version":"0.1.0"}
