@@ -13,24 +13,17 @@
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
-  .topbar{position:sticky;top:0;background:var(--bg);z-index:20;border-bottom:1px solid var(--line)}
-  /* Collapsing header: on scroll-down the top block folds away to a slim
-     tabs-only bar; on scroll-up it expands back. See the scroll handler.
-     Each folding group lives in ONE .collapse-wrap animated with a single
-     grid-template-rows transition (no per-element max-height/padding
-     animation on several sticky children at once — that flickered). */
-  .collapse-wrap{display:grid;grid-template-rows:1fr;opacity:1;visibility:visible;will-change:grid-template-rows;transition:grid-template-rows .26s ease,opacity .2s ease,visibility 0s linear 0s}
-  .collapse-inner{overflow:hidden;min-height:0}
-  .topbar.collapsed .collapse-wrap{grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows .26s ease,opacity .2s ease,visibility 0s linear .26s}
-  nav.tabs{transition:padding .26s ease}
-  .topbar.collapsed nav.tabs{padding-top:6px;padding-bottom:6px}
+  /* Scroll-away header: the header, chips and filter bar are in normal
+     document flow and scroll off naturally. Only the tab bar is sticky,
+     so while browsing it stays pinned as a slim tabs-only bar. No JS,
+     no height animation — nothing to flicker. */
   header{display:flex;align-items:center;gap:12px;padding:14px 16px 4px}
   .mark{width:14px;height:22px;background:var(--ink);border-radius:2px;box-shadow:inset -3px 0 0 var(--bg)}
   h1{font-size:20px;margin:0;letter-spacing:-.02em}
   .tag{color:var(--muted);font-size:12px}
   .live{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--sage);border:1px solid var(--line);padding:4px 8px;border-radius:999px;white-space:nowrap}
   .live.demo{color:var(--amber)}
-  nav.tabs{display:flex;gap:6px;padding:10px 16px 0;flex-wrap:wrap}
+  nav.tabs{position:sticky;top:0;background:var(--bg);z-index:20;border-bottom:1px solid var(--line);display:flex;gap:6px;padding:10px 16px;flex-wrap:wrap}
   nav.tabs button, .chips button{background:var(--panel);color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:8px 14px;font-size:14px;cursor:pointer;min-height:40px}
   nav.tabs button[aria-selected="true"]{background:var(--ink);color:#0a0a0a;font-weight:700;border-color:var(--ink)}
   .chips{display:flex;gap:6px;padding:10px 16px;flex-wrap:wrap}
@@ -104,37 +97,31 @@
 </style>
 </head>
 <body>
-<div class="topbar" id="topbar">
-  <div class="collapse-wrap"><div class="collapse-inner">
-  <header>
-    <div class="mark" aria-hidden="true"></div>
-    <div><h1>blackbook.</h1><div class="tag">Don't bet the first price you see.</div></div>
-    <span class="live" id="statusBadge">LOADING</span>
-  </header>
-  </div></div>
+<header>
+  <div class="mark" aria-hidden="true"></div>
+  <div><h1>blackbook.</h1><div class="tag">Don't bet the first price you see.</div></div>
+  <span class="live" id="statusBadge">LOADING</span>
+</header>
 
-  <nav class="tabs" role="tablist" aria-label="Views">
-    <button role="tab" data-view="all" aria-selected="true">All together</button>
-    <button role="tab" data-view="games" aria-selected="false">Games</button>
-    <button role="tab" data-view="props" aria-selected="false">Props</button>
-    <button role="tab" data-view="parlay" aria-selected="false">Parlay <span id="legCount"></span></button>
-  </nav>
+<nav class="tabs" role="tablist" aria-label="Views">
+  <button role="tab" data-view="all" aria-selected="true">All together</button>
+  <button role="tab" data-view="games" aria-selected="false">Games</button>
+  <button role="tab" data-view="props" aria-selected="false">Props</button>
+  <button role="tab" data-view="parlay" aria-selected="false">Parlay <span id="legCount"></span></button>
+</nav>
 
-  <div class="collapse-wrap"><div class="collapse-inner">
-  <div class="chips" id="leagueChips" aria-label="League"></div>
-  <div class="chips hidden" id="marketChips" aria-label="Prop market"></div>
+<div class="chips" id="leagueChips" aria-label="League"></div>
+<div class="chips hidden" id="marketChips" aria-label="Prop market"></div>
 
-  <div class="filterbar hidden" id="filterBar" aria-label="Prop filters">
-    <input type="search" id="fSearch" placeholder="Search a player…" autocomplete="off">
-    <select id="fBook" aria-label="Book"></select>
-    <select id="fEdge" aria-label="Minimum edge">
-      <option value="">Any edge</option>
-      <option value="0">Edge 0%+</option>
-      <option value="0.02">Edge 2%+</option>
-      <option value="0.05">Edge 5%+</option>
-    </select>
-  </div>
-  </div></div>
+<div class="filterbar hidden" id="filterBar" aria-label="Prop filters">
+  <input type="search" id="fSearch" placeholder="Search a player…" autocomplete="off">
+  <select id="fBook" aria-label="Book"></select>
+  <select id="fEdge" aria-label="Minimum edge">
+    <option value="">Any edge</option>
+    <option value="0">Edge 0%+</option>
+    <option value="0.02">Edge 2%+</option>
+    <option value="0.05">Edge 5%+</option>
+  </select>
 </div>
 
 <main>
@@ -737,7 +724,7 @@ function renderChips(){
 
 function setView(view){
   state.view = view;
-  expandTopbar(); // switching tabs always brings the full header/filters back
+  window.scrollTo(0, 0); // switching tabs lands at the top, where the header/filters live
   document.querySelectorAll("nav.tabs button").forEach(b =>
     b.setAttribute("aria-selected", String(b.dataset.view === view)));
   $("#gamesPanel").classList.toggle("hidden", !(view === "all" || view === "games"));
@@ -748,55 +735,6 @@ function setView(view){
   $("#layout").classList.toggle("all", view === "all");
 }
 document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => setView(b.dataset.view));
-
-/* ---------- Collapsing header ----------
-   Scroll down into the list: the header, chips and filters fold away and the
-   sticky bar shrinks to just the tabs. Scroll up (or reach the top): the full
-   block comes back.
-   Hysteresis machine: the toggle is measured from the last direction-change
-   extremum, not from the previous event — collapse only after a cumulative
-   24px of downward travel, expand only after a cumulative 12px upward.
-   Finger jitter and the small scroll shift caused by the fold itself are a
-   few px, so they can never flap the state. The DOM class is touched only
-   when the state actually changes. */
-/* COLLAPSE-MACHINE-START */
-function createCollapseMachine(){
-  const TOP_ZONE = 80, DOWN_DIST = 24, UP_DIST = 12;
-  let collapsed = false, minY = 0, maxY = 0;
-  return {
-    get collapsed(){ return collapsed; },
-    reset(y){ collapsed = false; minY = maxY = y; },
-    update(y){
-      if (y <= TOP_ZONE){ collapsed = false; minY = maxY = y; return collapsed; }
-      if (!collapsed){
-        if (y < minY) minY = y;
-        if (y - minY >= DOWN_DIST){ collapsed = true; maxY = y; }
-      } else {
-        if (y > maxY) maxY = y;
-        if (maxY - y >= UP_DIST){ collapsed = false; minY = y; }
-      }
-      return collapsed;
-    }
-  };
-}
-const topbarEl = $("#topbar");
-const collapseMachine = createCollapseMachine();
-collapseMachine.reset(window.scrollY);
-function expandTopbar(){
-  collapseMachine.reset(window.scrollY);
-  topbarEl.classList.remove("collapsed");
-}
-let scrollTicking = false;
-function onScroll(){
-  const was = collapseMachine.collapsed;
-  const is = collapseMachine.update(window.scrollY);
-  if (is !== was) topbarEl.classList.toggle("collapsed", is);
-  scrollTicking = false;
-}
-window.addEventListener("scroll", () => {
-  if (!scrollTicking){ scrollTicking = true; requestAnimationFrame(onScroll); }
-}, { passive:true });
-/* COLLAPSE-MACHINE-END */
 
 renderChips();
 setView("all");
