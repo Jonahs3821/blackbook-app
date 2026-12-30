@@ -34,6 +34,16 @@
   .filterbar input[type="search"]{flex:1 1 160px;min-width:140px}
   .filterbar select{flex:0 1 auto}
   .filterbar input[type="search"]::placeholder{color:var(--muted)}
+  .intro{display:flex;gap:10px;align-items:flex-start;margin:10px 16px 0;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.5;color:var(--muted)}
+  .intro b{color:var(--ink)}
+  .intro button{margin-left:auto;background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px;min-width:36px;min-height:36px;flex:0 0 auto}
+  .fmtbar{display:flex;gap:6px;align-items:center;padding:10px 16px 2px;flex-wrap:wrap}
+  .fmtbar .flabel{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-right:2px}
+  .fmtbar button{background:var(--panel);color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px;cursor:pointer;min-height:36px}
+  .fmtbar button[aria-pressed="true"]{background:var(--panel2);color:var(--ink);border-color:var(--muted)}
+  .modesub{margin:0 0 12px}
+  body.fmt-beginner .side .price{font-size:13px;line-height:1.35}
+  body.fmt-beginner .book{flex-wrap:wrap}
   main{padding:6px 16px 110px;max-width:1200px;margin:0 auto}
   .grid{display:grid;gap:14px}
   @media(min-width:900px){.grid.all{grid-template-columns:1fr 1fr 340px;align-items:start}}
@@ -89,6 +99,8 @@
     h1{font-size:18px}
     nav.tabs,.chips{padding-left:12px;padding-right:12px}
     .filterbar{padding:0 12px 10px}
+    .intro{margin:8px 12px 0}
+    .fmtbar{padding-left:12px;padding-right:12px}
     main{padding:4px 12px 100px}
     .side .price{font-size:18px}
     .filterbar input[type="search"]{flex:1 1 100%}
@@ -102,6 +114,20 @@
   <div><h1>blackbook.</h1><div class="tag">Don't bet the first price you see.</div></div>
   <span class="live" id="statusBadge">LOADING</span>
 </header>
+
+<div class="intro" id="introStrip">
+  <span>New to this? <b>+150</b> means a $10 bet wins $15. <b>−110</b> means bet $11 to win $10.
+  We scan every app and highlight the best price in green — <b>edge</b> is how much better than fair that price is.
+  Not sure about the numbers? Switch to <b>Beginner</b> below and every price reads as plain dollars.</span>
+  <button id="introClose" aria-label="Dismiss intro">✕</button>
+</div>
+
+<div class="fmtbar" role="group" aria-label="Odds format">
+  <span class="flabel">Odds</span>
+  <button data-fmt="american" aria-pressed="true">Odds +/−</button>
+  <button data-fmt="decimal" aria-pressed="false">Decimal</button>
+  <button data-fmt="beginner" aria-pressed="false">Beginner</button>
+</div>
 
 <nav class="tabs" role="tablist" aria-label="Views">
   <button role="tab" data-view="all" aria-selected="true">All together</button>
@@ -126,14 +152,15 @@
 
 <main>
   <div class="grid all" id="layout">
-    <section id="gamesPanel"><h2>Games — best moneyline price</h2><div id="games"></div></section>
-    <section id="propsPanel"><h2>Player props — best Over / Under</h2><div id="props"></div></section>
+    <section id="gamesPanel"><h2>Games — best moneyline price (a bet on who wins)</h2><div id="games"></div></section>
+    <section id="propsPanel"><h2>Player props — best Over / Under price</h2><div id="props"></div></section>
     <section id="parlayPanel">
       <h2>Parlay</h2>
       <div class="modeswitch" role="group" aria-label="Parlay mode">
         <button id="modeCheck" aria-pressed="true">Check mine</button>
         <button id="modeBuild" aria-pressed="false">Build me one</button>
       </div>
+      <p class="note modesub" id="modeSub">Your slip, checked: tap any price on the board to add a leg — we work out the combined odds, estimated hit chance and payout in plain numbers.</p>
       <div class="slip" id="slip"></div>
       <div class="slip hidden" id="builder"></div>
     </section>
@@ -152,7 +179,7 @@
 "use strict";
 const LEAGUES = [
   { key:"americanfootball_nfl", label:"NFL", markets:[["player_anytime_td","Anytime TD"],["player_pass_yds","Pass yds"],["player_rush_yds","Rush yds"],["player_reception_yds","Rec yds"],["player_receptions","Receptions"]] },
-  { key:"basketball_nba", label:"NBA", markets:[["player_points","Points"],["player_rebounds","Rebounds"],["player_assists","Assists"],["player_threes","3s made"],["player_pra","PRA"],["player_ra","Reb + Ast"],["player_pa","Pts + Ast"],["player_pr","Pts + Reb"]] },
+  { key:"basketball_nba", label:"NBA", markets:[["player_points","Points"],["player_rebounds","Rebounds"],["player_assists","Assists"],["player_threes","3s made"],["player_pra","PRA (Pts+Reb+Ast)"],["player_ra","Reb + Ast"],["player_pa","Pts + Ast"],["player_pr","Pts + Reb"]] },
   { key:"icehockey_nhl", label:"NHL", markets:[["player_goal_scorer_anytime","Anytime goal"],["player_goals","Goals"],["player_shots_on_goal","Shots"]] },
   { key:"soccer_epl", label:"EPL", markets:[["player_goal_scorer_anytime","Anytime scorer"]] },
 ];
@@ -175,6 +202,33 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&
 function median(a){ if(!a.length) return null; const s=[...a].sort((x,y)=>x-y); const m=s.length>>1; return s.length%2 ? s[m] : (s[m-1]+s[m])/2; }
 const isStale = (r) => r.age_seconds != null && r.age_seconds > STALE_S;
 
+/* ---------- Odds display format: american (+/−) | decimal | beginner ----------
+   Display only — all math stays in American odds internally. Beginner mode
+   states the profit on a $10 bet in plain words. Choice persists locally. */
+const FMT_KEY = "blackbook.oddsFormat";
+let oddsFormat = "american";
+try { oddsFormat = localStorage.getItem(FMT_KEY) || "american"; } catch (e) {}
+if (!["american", "decimal", "beginner"].includes(oddsFormat)) oddsFormat = "american";
+function profitOn10(p){
+  if (p == null || isNaN(p)) return null;
+  return p > 0 ? 10 * p / 100 : 10 * 100 / Math.abs(p);
+}
+function fmtOdds(p){
+  if (p == null || isNaN(p)) return "—";
+  if (oddsFormat === "decimal"){ const d = dec(p); return d == null ? "—" : d.toFixed(2); }
+  if (oddsFormat === "beginner"){ const pr = profitOn10(p); return pr == null ? "—" : `win $${pr.toFixed(2)} on $10`; }
+  return fmt(p);
+}
+function setOddsFormat(f){
+  oddsFormat = f;
+  try { localStorage.setItem(FMT_KEY, f); } catch (e) {}
+  document.body.classList.toggle("fmt-beginner", f === "beginner");
+  document.querySelectorAll("[data-fmt]").forEach(b =>
+    b.setAttribute("aria-pressed", String(b.dataset.fmt === f)));
+  renderGames(); renderProps(); renderSlip();
+  if (state.parlayMode === "build") renderBuilder();
+}
+
 /* Normalize every spelling of a combo market to one family key. */
 const FAMILY = {
   player_points:"points", player_rebounds:"rebounds", player_assists:"assists", player_threes:"threes",
@@ -184,7 +238,7 @@ const FAMILY = {
   player_pr:"pr", player_points_rebounds:"pr", player_pts_rebs:"pr",
 };
 const FAMILY_LABEL = { points:"Points", rebounds:"Rebounds", assists:"Assists", threes:"3s made",
-  pra:"PRA", ra:"Reb + Ast", pa:"Pts + Ast", pr:"Pts + Reb" };
+  pra:"PRA (Pts + Reb + Ast)", ra:"Reb + Ast", pa:"Pts + Ast", pr:"Pts + Reb" };
 function familyOf(r){ return FAMILY[r.market_family] || FAMILY[r.market_key] || r.market_key || ""; }
 function gameKeyOf(r){ return r.canonical_event_id || r.event_id || `${r.away_team} @ ${r.home_team}`; }
 function gameLabelOf(r){ return `${r.away_team} @ ${r.home_team}`; }
@@ -242,13 +296,13 @@ function renderGames(){
       const edge = f != null ? f * dec(b.price) - 1 : null;
       return `<button class="side" data-leg='${esc(JSON.stringify({label:`${team} ML`, detail:`${gk} · ${b.book}`, price:b.price, fair:f, gameKey:gk}))}'>
         <span class="team">${esc(team)}</span>
-        <span class="price best">${fmt(b.price)}</span>
+        <span class="price best">${fmtOdds(b.price)}</span>
         <span class="meta">${esc(b.book)} · hit ≈ ${pct(f)}${edge != null ? ` · <span class="${edge>=0?"edgepos":"edgeneg"}">edge ${edge>=0?"+":""}${(edge*100).toFixed(1)}%</span>` : ""}</span>${edge != null && edge >= 0.02 ? `<span class="edgetag">+${(edge*100).toFixed(1)}% edge</span>` : ""}
       </button>`;
     }).join("");
     const books = (g.bookmakers || []).map(book => {
       const m = (book.markets || []).find(m => m.key === "h2h"); if (!m) return "";
-      const prices = (m.outcomes || []).map(o => `${esc(o.name.split(" ").pop())} <b>${fmt(o.price)}</b>`).join(" · ");
+      const prices = (m.outcomes || []).map(o => `${esc(o.name.split(" ").pop())} <b>${fmtOdds(o.price)}</b>`).join(" · ");
       const type = PICKEM.has(book.key) ? "Pick'em" : (book.key === "polymarket" ? "Prediction" : ["novig","prophetx","sxbet"].includes(book.key) ? "Exchange" : "");
       return `<div class="book"><span>${esc(book.title || book.key)} ${type ? `<span class="badge">${type}</span>` : ""}</span><span>${prices}</span></div>`;
     }).join("");
@@ -333,7 +387,7 @@ function groupMaxEdge(g){
 
 function bookLine(r){
   const badges = `${PICKEM.has(r.bookmaker) ? ' <span class="badge">Pick\'em</span>' : ""}${isStale(r) ? ' <span class="badge stale">stale</span>' : ""}`;
-  return `<div class="book"><span>${esc(r.bookmaker_title || r.bookmaker)}${badges}</span><span>O <b>${fmt(r.over_price)}</b> · U <b>${fmt(r.under_price)}</b></span></div>`;
+  return `<div class="book"><span>${esc(r.bookmaker_title || r.bookmaker)}${badges}</span><span>O <b>${fmtOdds(r.over_price)}</b> · U <b>${fmtOdds(r.under_price)}</b></span></div>`;
 }
 
 function renderProps(){
@@ -376,7 +430,7 @@ function renderProps(){
           price, fair, player:g.player, family:g.family, gameKey:g.gameKey, side:label };
         return `<button class="side" data-leg='${esc(JSON.stringify(leg))}'>
           <span class="team">${label} ${esc(g.mainLine)}</span>
-          <span class="price best">${fmt(price)}</span>
+          <span class="price best">${fmtOdds(price)}</span>
           <span class="meta">${esc(row.bookmaker_title || row.bookmaker)} · hit ≈ ${pct(fair)}${edge != null ? ` · <span class="${edge>=0?"edgepos":"edgeneg"}">edge ${edge>=0?"+":""}${(edge*100).toFixed(1)}%</span>` : ""}</span>${edge != null && edge >= 0.02 ? `<span class="edgetag">+${(edge*100).toFixed(1)}% edge</span>` : ""}
         </button>`;
       };
@@ -445,7 +499,7 @@ function sameGameWarn(legs){
 }
 function totalsHtml(m){
   return `<div class="totals">
-    Combined odds <b>${fmt(m.american)}</b><br>
+    Combined odds <b>${fmtOdds(m.american)}</b><br>
     Est. hit chance <b>${m.fair != null ? pct(m.fair) : "—"}</b><br>
     $10 pays <b>$${m.payout.toFixed(2)}</b><br>
     Expected value <b class="${m.ev != null && m.ev >= 0 ? "edgepos" : "edgeneg"}">${m.ev != null ? (m.ev >= 0 ? "+" : "−") + "$" + Math.abs(m.ev).toFixed(2) : "—"}</b>
@@ -462,7 +516,7 @@ function renderSlip(){
   }
   const m = slipMath(state.legs);
   el.innerHTML = note +
-    state.legs.map((l, i) => `<div class="leg"><span><b>${esc(l.label)}</b> ${fmt(l.price)}<br><span style="color:var(--muted)">${esc(l.detail)}</span></span><button data-remove="${i}" aria-label="Remove leg">✕</button></div>`).join("") +
+    state.legs.map((l, i) => `<div class="leg"><span><b>${esc(l.label)}</b> ${fmtOdds(l.price)}<br><span style="color:var(--muted)">${esc(l.detail)}</span></span><button data-remove="${i}" aria-label="Remove leg">✕</button></div>`).join("") +
     totalsHtml(m) +
     (sameGameWarn(state.legs) ? '<p class="warn">Same-game legs: legs from the same game tend to rise and fall together, so the true hit chance is likely lower than this estimate.</p>' : "") +
     `<p class="note">Estimate from market prices — not a guarantee. Most parlays lose; the longer the slip, the lower the hit chance.</p>`;
@@ -470,7 +524,7 @@ function renderSlip(){
 }
 
 /* ---------- Parlay: Build me one (NBA only in v1) ---------- */
-const BUILDER_MARKETS = [["player_points","Points"],["player_rebounds","Rebounds"],["player_assists","Assists"],["player_threes","3s made"],["player_pra","PRA"],["player_ra","Reb + Ast"],["player_pa","Pts + Ast"],["player_pr","Pts + Reb"]];
+const BUILDER_MARKETS = [["player_points","Points"],["player_rebounds","Rebounds"],["player_assists","Assists"],["player_threes","3s made"],["player_pra","PRA (Pts+Reb+Ast)"],["player_ra","Reb + Ast"],["player_pa","Pts + Ast"],["player_pr","Pts + Reb"]];
 const BUILDER_TARGETS = [200, 400, 600, 1000, 2000, 4000, 6000];
 const builder = {
   legs: 3, target: 600, goal: "edge",
@@ -583,7 +637,7 @@ function renderBuilder(){
       ${[2,3,4,5].map(n => `<button data-blegs="${n}" aria-pressed="${String(builder.legs === n)}">${n}</button>`).join("")}
     </div></div>
     <div class="bgroup"><div class="blabel">Target payout</div><div class="bchips">
-      ${BUILDER_TARGETS.map(t => `<button data-btarget="${t}" aria-pressed="${String(builder.target === t)}">+${t}</button>`).join("")}
+      ${BUILDER_TARGETS.map(t => `<button data-btarget="${t}" aria-pressed="${String(builder.target === t)}">${fmtOdds(t)}</button>`).join("")}
     </div></div>
     <div class="bgroup"><div class="blabel">Goal</div><div class="bchips">
       <button data-bgoal="edge" aria-pressed="${String(builder.goal === "edge")}">Best edge</button>
@@ -635,7 +689,7 @@ function builderResultHtml(res){
   const when = new Date().toLocaleTimeString([], { hour:"numeric", minute:"2-digit" });
   return `
     ${res.closest ? '<p class="warn">No slip landed in the target window — this is the closest one I could build.</p>' : ""}
-    ${res.legs.map(c => `<div class="leg"><span><b>${esc(c.player)} ${esc(c.side)} ${esc(c.line)} ${esc(FAMILY_LABEL[c.family] || "")}</b> ${fmt(c.price)}<br><span style="color:var(--muted)">${esc(c.book)} · ${esc(c.gameLabel)} · hit ≈ ${pct(c.fair)}</span></span></div>`).join("")}
+    ${res.legs.map(c => `<div class="leg"><span><b>${esc(c.player)} ${esc(c.side)} ${esc(c.line)} ${esc(FAMILY_LABEL[c.family] || "")}</b> ${fmtOdds(c.price)}<br><span style="color:var(--muted)">${esc(c.book)} · ${esc(c.gameLabel)} · hit ≈ ${pct(c.fair)}</span></span></div>`).join("")}
     ${totalsHtml(m)}
     ${sameGameWarn(res.legs) ? '<p class="warn">Same-game legs: legs from the same game tend to rise and fall together, so the true hit chance is likely lower than this estimate.</p>' : ""}
     <p class="note">Picked for ${builder.goal === "edge" ? "best edge" : "highest hit chance"} · Prices as of ${esc(when)}</p>
@@ -659,6 +713,9 @@ function setParlayMode(mode){
   state.parlayMode = mode;
   $("#modeCheck").setAttribute("aria-pressed", String(mode === "check"));
   $("#modeBuild").setAttribute("aria-pressed", String(mode === "build"));
+  $("#modeSub").textContent = mode === "build"
+    ? "We build one slip for you: pick how many legs and a target payout — we pick from the best prices going and show the real hit chance."
+    : "Your slip, checked: tap any price on the board to add a leg — we work out the combined odds, estimated hit chance and payout in plain numbers.";
   $("#slip").classList.toggle("hidden", mode !== "check");
   $("#builder").classList.toggle("hidden", mode !== "build");
   if (mode === "build"){ ensureBuilderData().then(renderBuilder); renderBuilder(); }
@@ -735,6 +792,18 @@ function setView(view){
   $("#layout").classList.toggle("all", view === "all");
 }
 document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => setView(b.dataset.view));
+
+/* Odds format switcher + intro strip (persisted choices applied on load). */
+document.querySelectorAll("[data-fmt]").forEach(b => b.onclick = () => setOddsFormat(b.dataset.fmt));
+document.body.classList.toggle("fmt-beginner", oddsFormat === "beginner");
+document.querySelectorAll("[data-fmt]").forEach(b =>
+  b.setAttribute("aria-pressed", String(b.dataset.fmt === oddsFormat)));
+const introStrip = $("#introStrip");
+try { if (localStorage.getItem("blackbook.introDismissed") === "1") introStrip.classList.add("hidden"); } catch (e) {}
+$("#introClose").onclick = () => {
+  introStrip.classList.add("hidden");
+  try { localStorage.setItem("blackbook.introDismissed", "1"); } catch (e) {}
+};
 
 renderChips();
 setView("all");
