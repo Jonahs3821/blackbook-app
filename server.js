@@ -232,11 +232,17 @@ const MIME = {
   ".ico": "image/x-icon",
 };
 
+// The frontend normally lives in public/. If index.html was uploaded flat
+// (repo root) instead, serve it from there so both layouts work.
+const STATIC_DIR = fs.existsSync(path.join(PUBLIC_DIR, "index.html"))
+  ? PUBLIC_DIR
+  : __dirname;
+
 function serveStatic(res, url) {
   let rel = decodeURIComponent(url.pathname);
   if (rel === "/") rel = "/index.html";
-  const filePath = path.normalize(path.join(PUBLIC_DIR, rel));
-  if (!filePath.startsWith(PUBLIC_DIR)) {
+  const filePath = path.normalize(path.join(STATIC_DIR, rel));
+  if (!filePath.startsWith(STATIC_DIR)) {
     res.writeHead(403); return res.end("Forbidden");
   }
   fs.readFile(filePath, (err, buf) => {
