@@ -15,12 +15,14 @@
   body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
   .topbar{position:sticky;top:0;background:var(--bg);z-index:20;border-bottom:1px solid var(--line)}
   /* Collapsing header: on scroll-down the top block folds away to a slim
-     tabs-only bar; on scroll-up it expands back. See the scroll handler. */
-  .topbar .collapsible{overflow:hidden;transition:max-height .28s ease,opacity .18s ease,padding .28s ease}
-  .topbar header.collapsible{max-height:96px}
-  .topbar .chips.collapsible{max-height:150px}
-  .topbar .filterbar.collapsible{max-height:140px}
-  .topbar.collapsed .collapsible{max-height:0;opacity:0;padding-top:0;padding-bottom:0}
+     tabs-only bar; on scroll-up it expands back. See the scroll handler.
+     Each folding group lives in ONE .collapse-wrap animated with a single
+     grid-template-rows transition (no per-element max-height/padding
+     animation on several sticky children at once — that flickered). */
+  .collapse-wrap{display:grid;grid-template-rows:1fr;opacity:1;visibility:visible;will-change:grid-template-rows;transition:grid-template-rows .26s ease,opacity .2s ease,visibility 0s linear 0s}
+  .collapse-inner{overflow:hidden;min-height:0}
+  .topbar.collapsed .collapse-wrap{grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows .26s ease,opacity .2s ease,visibility 0s linear .26s}
+  nav.tabs{transition:padding .26s ease}
   .topbar.collapsed nav.tabs{padding-top:6px;padding-bottom:6px}
   header{display:flex;align-items:center;gap:12px;padding:14px 16px 4px}
   .mark{width:14px;height:22px;background:var(--ink);border-radius:2px;box-shadow:inset -3px 0 0 var(--bg)}
@@ -103,11 +105,13 @@
 </head>
 <body>
 <div class="topbar" id="topbar">
-  <header class="collapsible">
+  <div class="collapse-wrap"><div class="collapse-inner">
+  <header>
     <div class="mark" aria-hidden="true"></div>
     <div><h1>blackbook.</h1><div class="tag">Don't bet the first price you see.</div></div>
     <span class="live" id="statusBadge">LOADING</span>
   </header>
+  </div></div>
 
   <nav class="tabs" role="tablist" aria-label="Views">
     <button role="tab" data-view="all" aria-selected="true">All together</button>
@@ -116,10 +120,11 @@
     <button role="tab" data-view="parlay" aria-selected="false">Parlay <span id="legCount"></span></button>
   </nav>
 
-  <div class="chips collapsible" id="leagueChips" aria-label="League"></div>
-  <div class="chips collapsible hidden" id="marketChips" aria-label="Prop market"></div>
+  <div class="collapse-wrap"><div class="collapse-inner">
+  <div class="chips" id="leagueChips" aria-label="League"></div>
+  <div class="chips hidden" id="marketChips" aria-label="Prop market"></div>
 
-  <div class="filterbar collapsible hidden" id="filterBar" aria-label="Prop filters">
+  <div class="filterbar hidden" id="filterBar" aria-label="Prop filters">
     <input type="search" id="fSearch" placeholder="Search a player…" autocomplete="off">
     <select id="fBook" aria-label="Book"></select>
     <select id="fEdge" aria-label="Minimum edge">
@@ -129,6 +134,7 @@
       <option value="0.05">Edge 5%+</option>
     </select>
   </div>
+  </div></div>
 </div>
 
 <main>
@@ -746,25 +752,51 @@ document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => setV
 /* ---------- Collapsing header ----------
    Scroll down into the list: the header, chips and filters fold away and the
    sticky bar shrinks to just the tabs. Scroll up (or reach the top): the full
-   block comes back. Small dead-zone so tiny jitters don't flap it. */
-const topbarEl = $("#topbar");
-let lastScrollY = window.scrollY, scrollTicking = false;
-function expandTopbar(){
-  topbarEl.classList.remove("collapsed");
-  lastScrollY = window.scrollY;
+   block comes back.
+   Hysteresis machine: the toggle is measured from the last direction-change
+   extremum, not from the previous event — collapse only after a cumulative
+   24px of downward travel, expand only after a cumulative 12px upward.
+   Finger jitter and the small scroll shift caused by the fold itself are a
+   few px, so they can never flap the state. The DOM class is touched only
+   when the state actually changes. */
+/* COLLAPSE-MACHINE-START */
+function createCollapseMachine(){
+  const TOP_ZONE = 80, DOWN_DIST = 24, UP_DIST = 12;
+  let collapsed = false, minY = 0, maxY = 0;
+  return {
+    get collapsed(){ return collapsed; },
+    reset(y){ collapsed = false; minY = maxY = y; },
+    update(y){
+      if (y <= TOP_ZONE){ collapsed = false; minY = maxY = y; return collapsed; }
+      if (!collapsed){
+        if (y < minY) minY = y;
+        if (y - minY >= DOWN_DIST){ collapsed = true; maxY = y; }
+      } else {
+        if (y > maxY) maxY = y;
+        if (maxY - y >= UP_DIST){ collapsed = false; minY = y; }
+      }
+      return collapsed;
+    }
+  };
 }
+const topbarEl = $("#topbar");
+const collapseMachine = createCollapseMachine();
+collapseMachine.reset(window.scrollY);
+function expandTopbar(){
+  collapseMachine.reset(window.scrollY);
+  topbarEl.classList.remove("collapsed");
+}
+let scrollTicking = false;
 function onScroll(){
-  const y = window.scrollY;
-  const dy = y - lastScrollY;
-  if (y <= 80) topbarEl.classList.remove("collapsed");
-  else if (dy > 4) topbarEl.classList.add("collapsed");
-  else if (dy < -4) topbarEl.classList.remove("collapsed");
-  lastScrollY = y;
+  const was = collapseMachine.collapsed;
+  const is = collapseMachine.update(window.scrollY);
+  if (is !== was) topbarEl.classList.toggle("collapsed", is);
   scrollTicking = false;
 }
 window.addEventListener("scroll", () => {
   if (!scrollTicking){ scrollTicking = true; requestAnimationFrame(onScroll); }
 }, { passive:true });
+/* COLLAPSE-MACHINE-END */
 
 renderChips();
 setView("all");
