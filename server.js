@@ -87,6 +87,20 @@
  *     ODDS_API_KEY behavior.
  * New env vars: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, SESSION_SECRET,
  * DATA_DIR (optional). See V2_NOTES.md.
+ *
+ * ---- v3 additions (this file) -------------------------------------------
+ * The user store moves from the JSON file to Postgres (via the `pg`
+ * package — the app's only npm dependency) when DATABASE_URL is set:
+ *   - On boot the users table is created if it does not exist.
+ *   - All queries are parameterized; row columns map back to the exact
+ *     v2 user-object field names, so every handler is unchanged in shape.
+ *   - If DATABASE_URL is missing (or Postgres cannot be reached / the
+ *     `pg` package is unavailable), the store falls back to the v2
+ *     JSON-file store, so local runs and the current deploy keep working.
+ * Store lookups are async in both backends, so sessionUser() and the
+ * handlers that use it are async in v3. Endpoints, envelopes, status
+ * codes and paywall behavior are otherwise identical to v2.
+ * New env var: DATABASE_URL. See V3_NOTES.md.
  */
 "use strict";
 
@@ -239,15 +253,20 @@ function noKey(res) {
   });
 }
 // ============================================================================
-// v2: accounts, Stripe, paywall (stdlib only: crypto + https)
+// v2: accounts, Stripe, paywall (stdlib crypto + https; `pg` only for the
+// optional Postgres user store)
 // ----------------------------------------------------------------------------
-// USER STORE LIMITATION (v1): users live in a JSON file on local disk
-// (DATA_DIR/users.json, default ./data/users.json) with atomic writes
-// (write temp file, then rename). Render's filesystem is EPHEMERAL — the
-// disk is wiped on redeploys and restarts, which would delete every
-// account and subscription link. Acceptable for a first wiring test only;
-// the follow-up before real launch is a real database (e.g. Render
-// Postgres) behind this same load/save/find interface.
+// USER STORE (v3): two backends behind one async interface
+// (init / findByEmail / findById / findByCustomer / createUser /
+// updateUser):
+//   - Postgres, when DATABASE_URL is set: durable across redeploys and
+//     restarts — this is the production store.
+//   - JSON file at $DATA_DIR/users.json (default ./data/users.json) with
+//     atomic writes (write temp file, then rename), used when
+//     DATABASE_URL is missing or Postgres is unreachable at boot.
+//     Render's filesystem is EPHEMERAL — the JSON fallback is wiped on
+//     redeploys and restarts, so it remains a local-dev / safety
+//     fallback only, never the production store.
 // ============================================================================
 
 const STRIPE_SECRET_KEY = (process.env.STRIPE_SECRET_KEY || "").trim();
@@ -261,9 +280,16 @@ const FREE_TASTE_GAMES = 3;
 const PAYWALL_ENABLED = Boolean(STRIPE_SECRET_KEY && SESSION_SECRET);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 const USERS_FILE = path.join(DATA_DIR, "users.json");
+const DATABASE_URL = (process.env.DATABASE_URL || "").trim();
 
 // ---- User store --------------------------------------------------------------
-let users = [];
+// User objects keep the v2 shape in both backends:
+//   { id, email, pwHash, pwSalt, stripeCustomerId, stripeSubscriptionId,
+//     subStatus, createdAt }   (createdAt is an ISO string)
+let users = []; // JSON fallback only: the whole store, in memory
+let pgPool = null;
+let storeBackend = "json";
+
 function loadUsers() {
   try {
     const parsed = JSON.parse(fs.readFileSync(USERS_FILE, "utf8"));
@@ -278,11 +304,116 @@ function saveUsers() {
   fs.writeFileSync(tmp, JSON.stringify(users, null, 2));
   fs.renameSync(tmp, USERS_FILE); // atomic replace: a crash never half-writes
 }
-loadUsers();
-const findUserByEmail = (email) => users.find((u) => u.email === email) || null;
-const findUserById = (id) => users.find((u) => u.id === id) || null;
-const findUserByCustomer = (cid) =>
-  users.find((u) => u.stripeCustomerId && u.stripeCustomerId === cid) || null;
+
+const USER_COLUMNS =
+  'id, email, pw_hash AS "pwHash", pw_salt AS "pwSalt", ' +
+  'stripe_customer_id AS "stripeCustomerId", ' +
+  'stripe_subscription_id AS "stripeSubscriptionId", ' +
+  'sub_status AS "subStatus", created_at AS "createdAt"';
+
+function normalizePgUser(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    // pg returns timestamptz as a Date; v2 stored an ISO string.
+    createdAt:
+      row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt,
+  };
+}
+
+async function initUserStore() {
+  if (DATABASE_URL) {
+    try {
+      const { Pool } = require("pg");
+      // Render's external Postgres URLs need SSL; its internal URLs and
+      // local Postgres do not. Enable lenient SSL for any non-local host.
+      const isLocal = /@(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(DATABASE_URL);
+      pgPool = new Pool({
+        connectionString: DATABASE_URL,
+        ssl: isLocal ? undefined : { rejectUnauthorized: false },
+      });
+      await pgPool.query(`
+        CREATE TABLE IF NOT EXISTS users (
+          id TEXT PRIMARY KEY,
+          email TEXT NOT NULL UNIQUE,
+          pw_hash TEXT NOT NULL,
+          pw_salt TEXT NOT NULL,
+          stripe_customer_id TEXT,
+          stripe_subscription_id TEXT,
+          sub_status TEXT NOT NULL DEFAULT 'none',
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )`);
+      await pgPool.query(
+        "CREATE INDEX IF NOT EXISTS users_stripe_customer_id_idx ON users (stripe_customer_id)"
+      );
+      storeBackend = "postgres";
+      console.log("User store: Postgres (DATABASE_URL set).");
+      return;
+    } catch (err) {
+      console.error(
+        `User store: Postgres unavailable (${err.message}) — falling back to the JSON file store.`
+      );
+      if (pgPool) {
+        try { await pgPool.end(); } catch { /* already broken */ }
+        pgPool = null;
+      }
+    }
+  }
+  loadUsers();
+  storeBackend = "json";
+  console.log(
+    DATABASE_URL
+      ? "User store: JSON file fallback."
+      : "User store: JSON file (DATABASE_URL not set)."
+  );
+}
+
+async function pgFindOne(whereClause, value) {
+  const r = await pgPool.query(`SELECT ${USER_COLUMNS} FROM users WHERE ${whereClause}`, [value]);
+  return normalizePgUser(r.rows[0]);
+}
+
+const findUserByEmail = async (email) =>
+  pgPool ? pgFindOne("email = $1", email) : users.find((u) => u.email === email) || null;
+const findUserById = async (id) =>
+  pgPool ? pgFindOne("id = $1", id) : users.find((u) => u.id === id) || null;
+const findUserByCustomer = async (cid) =>
+  pgPool
+    ? cid
+      ? pgFindOne("stripe_customer_id = $1", cid)
+      : null
+    : users.find((u) => u.stripeCustomerId && u.stripeCustomerId === cid) || null;
+
+async function createUser(user) {
+  if (pgPool) {
+    await pgPool.query(
+      `INSERT INTO users (id, email, pw_hash, pw_salt, stripe_customer_id,
+         stripe_subscription_id, sub_status, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        user.id, user.email, user.pwHash, user.pwSalt,
+        user.stripeCustomerId, user.stripeSubscriptionId,
+        user.subStatus, user.createdAt,
+      ]
+    );
+  } else {
+    users.push(user);
+    saveUsers();
+  }
+}
+
+// Persist the mutable Stripe-link fields after checkout/webhook updates.
+async function updateUser(user) {
+  if (pgPool) {
+    await pgPool.query(
+      `UPDATE users SET stripe_customer_id = $2,
+         stripe_subscription_id = $3, sub_status = $4 WHERE id = $1`,
+      [user.id, user.stripeCustomerId, user.stripeSubscriptionId, user.subStatus]
+    );
+  } else {
+    saveUsers(); // the in-memory object was already mutated in place
+  }
+}
 
 // ---- Passwords (scrypt, per-user salt) ---------------------------------------
 function hashPassword(password) {
@@ -330,7 +461,7 @@ function readSession(req) {
   }
   return null;
 }
-function sessionUser(req) {
+async function sessionUser(req) {
   const s = readSession(req);
   return s ? findUserById(s.uid) : null;
 }
@@ -447,7 +578,7 @@ async function handleSignup(req, res) {
   const password = String(body.password || "");
   if (!EMAIL_RE.test(email)) return sendJson(res, 400, { error: "invalid_email" });
   if (password.length < 8) return sendJson(res, 400, { error: "password_too_short" });
-  if (findUserByEmail(email)) return sendJson(res, 409, { error: "email_in_use" });
+  if (await findUserByEmail(email)) return sendJson(res, 409, { error: "email_in_use" });
   const { salt, hash } = hashPassword(password);
   const user = {
     id: crypto.randomUUID(),
@@ -459,8 +590,7 @@ async function handleSignup(req, res) {
     subStatus: "none",
     createdAt: new Date().toISOString(),
   };
-  users.push(user);
-  saveUsers();
+  await createUser(user);
   startSession(req, res, user.id);
   return sendJson(res, 200, { ok: true, subscribed: false });
 }
@@ -470,7 +600,7 @@ async function handleLogin(req, res) {
   const body = await readJsonBody(req);
   if (!body) return sendJson(res, 400, { error: "invalid_json" });
   const email = String(body.email || "").trim().toLowerCase();
-  const user = findUserByEmail(email);
+  const user = await findUserByEmail(email);
   if (!user || !verifyPassword(String(body.password || ""), user)) {
     return sendJson(res, 401, { error: "invalid_credentials" });
   }
@@ -483,8 +613,8 @@ function handleLogout(req, res) {
   return sendJson(res, 200, { ok: true });
 }
 
-function handleMe(req, res) {
-  const user = sessionUser(req);
+async function handleMe(req, res) {
+  const user = await sessionUser(req);
   return sendJson(res, 200, {
     loggedIn: Boolean(user),
     email: user ? user.email : null,
@@ -493,8 +623,8 @@ function handleMe(req, res) {
   });
 }
 
-function handleAccess(req, res) {
-  const user = sessionUser(req);
+async function handleAccess(req, res) {
+  const user = await sessionUser(req);
   return sendJson(res, 200, {
     loggedIn: Boolean(user),
     // With the paywall disabled there is nothing to unlock: report
@@ -507,7 +637,7 @@ function handleAccess(req, res) {
 // ---- Checkout + Billing Portal -----------------------------------------------------
 async function handleCheckout(req, res) {
   if (!PAYWALL_ENABLED) return sendJson(res, 503, { error: "accounts_not_configured" });
-  const user = sessionUser(req);
+  const user = await sessionUser(req);
   if (!user) return sendJson(res, 401, { error: "login_required" });
   const params = {
     mode: "subscription",
@@ -529,14 +659,14 @@ async function handleCheckout(req, res) {
   // customer is created at payment time it arrives via the webhook instead.
   if (r.data.customer && user.stripeCustomerId !== r.data.customer) {
     user.stripeCustomerId = r.data.customer;
-    saveUsers();
+    await updateUser(user);
   }
   return sendJson(res, 200, { url: r.data.url });
 }
 
 async function handlePortal(req, res) {
   if (!PAYWALL_ENABLED) return sendJson(res, 503, { error: "accounts_not_configured" });
-  const user = sessionUser(req);
+  const user = await sessionUser(req);
   if (!user) return sendJson(res, 401, { error: "login_required" });
   if (!user.stripeCustomerId) return sendJson(res, 400, { error: "no_billing_account" });
   let r;
@@ -593,13 +723,13 @@ async function handleWebhook(req, res) {
   }
   const obj = (event.data && event.data.object) || {};
   const customerId = typeof obj.customer === "string" ? obj.customer : obj.customer && obj.customer.id;
-  let user = customerId ? findUserByCustomer(customerId) : null;
+  let user = customerId ? await findUserByCustomer(customerId) : null;
   switch (event.type) {
     case "checkout.session.completed": {
       if (!user) {
         const email =
           (obj.customer_details && obj.customer_details.email) || obj.customer_email || null;
-        if (email) user = findUserByEmail(String(email).toLowerCase());
+        if (email) user = await findUserByEmail(String(email).toLowerCase());
       }
       if (user) {
         if (customerId) user.stripeCustomerId = customerId;
@@ -631,15 +761,15 @@ async function handleWebhook(req, res) {
     default:
       break; // other events: acknowledged, no state change
   }
-  if (user) saveUsers();
+  if (user) await updateUser(user);
   return sendJson(res, 200, { received: true });
 }
 
 // ---- Paywall gate for /api/odds -------------------------------------------------------
 // The full payload is fetched and cached once; the free taste is sliced at
 // response time so subscribers and free visitors share the same cache.
-function gateOddsPayload(req, payload) {
-  if (!PAYWALL_ENABLED || isSubscribedUser(sessionUser(req))) return payload;
+async function gateOddsPayload(req, payload) {
+  if (!PAYWALL_ENABLED || isSubscribedUser(await sessionUser(req))) return payload;
   return {
     ...payload,
     games: (payload.games || []).slice(0, FREE_TASTE_GAMES),
@@ -667,7 +797,7 @@ async function handleOdds(req, res, url) {
 
   const cacheKey = `odds:${sport}`;
   const cached = cacheGet(cacheKey);
-  if (cached) return sendJson(res, 200, gateOddsPayload(req, { ...cached, meta: { ...cached.meta, cached: true } }));
+  if (cached) return sendJson(res, 200, await gateOddsPayload(req, { ...cached, meta: { ...cached.meta, cached: true } }));
 
   // All games, moneylines + spreads + totals across every US region
   // (12 credits per uncached call: 3 markets x 4 regions).
@@ -713,7 +843,7 @@ async function handleOdds(req, res, url) {
     },
   };
   cacheSet(cacheKey, payload, ODDS_TTL_MS);
-  return sendJson(res, 200, gateOddsPayload(req, payload));
+  return sendJson(res, 200, await gateOddsPayload(req, payload));
 }
 
 // Merge one event's bookmakers/markets/outcomes into two-sided prop rows.
@@ -788,7 +918,7 @@ async function handleProps(req, res, url) {
   if (!API_KEY) return noKey(res);
   // Paywall: props are subscribers-only (no free taste). Checked before
   // any upstream call so a gated request never spends API credits.
-  if (PAYWALL_ENABLED && !isSubscribedUser(sessionUser(req))) {
+  if (PAYWALL_ENABLED && !isSubscribedUser(await sessionUser(req))) {
     return sendJson(res, 403, { error: "subscription_required" });
   }
 
@@ -935,8 +1065,8 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/auth/signup" && req.method === "POST") return await handleSignup(req, res);
     if (url.pathname === "/api/auth/login" && req.method === "POST") return await handleLogin(req, res);
     if (url.pathname === "/api/auth/logout" && req.method === "POST") return handleLogout(req, res);
-    if (url.pathname === "/api/auth/me") return handleMe(req, res);
-    if (url.pathname === "/api/access") return handleAccess(req, res);
+    if (url.pathname === "/api/auth/me") return await handleMe(req, res);
+    if (url.pathname === "/api/access") return await handleAccess(req, res);
     if (url.pathname === "/api/checkout" && req.method === "POST") return await handleCheckout(req, res);
     if (url.pathname === "/api/portal" && req.method === "POST") return await handlePortal(req, res);
     if (url.pathname === "/api/stripe/webhook" && req.method === "POST") return await handleWebhook(req, res);
@@ -950,7 +1080,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => {
+initUserStore().then(() => server.listen(PORT, () => {
   console.log(`blackslip. (The Odds API) running at http://localhost:${PORT}`);
   console.log(
     API_KEY
@@ -965,4 +1095,5 @@ server.listen(PORT, () => {
   if (PAYWALL_ENABLED && !STRIPE_WEBHOOK_SECRET) {
     console.log("WARNING: STRIPE_WEBHOOK_SECRET is not set — webhook sync is off, so subscription status changes will not arrive.");
   }
-});
+  console.log(`User store backend: ${storeBackend}`);
+}));

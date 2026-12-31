@@ -1,1 +1,15 @@
-{"description":"Matte black odds board for 21+ bettors. Zero dependencies; Node standard library only.","engines":{"node":">=18"},"name":"blackbook-app","private":true,"scripts":{"start":"node server.js"},"version":"0.1.0"}
+{
+  "description": "Matte black odds board for 21+ bettors. v3: Postgres user store via the pg package (JSON-file fallback when DATABASE_URL is unset).",
+  "engines": {
+    "node": ">=18"
+  },
+  "name": "blackbook-app",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "version": "0.1.0",
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}
