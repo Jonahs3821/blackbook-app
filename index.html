@@ -118,6 +118,21 @@
   .modal .mswitch{background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;margin-top:8px;width:100%;min-height:36px}
   .modal .mclose{float:right;background:none;border:none;color:var(--muted);cursor:pointer;font-size:16px;min-width:36px;min-height:36px}
   @media(max-width:640px){.accountbar{padding-left:12px;padding-right:12px}.agegate,.checkoutnote{margin-left:12px;margin-right:12px}}
+  .rstat{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 16px;min-width:130px}
+  .rstat .n{font-family:var(--mono);font-size:22px;font-weight:700}
+  .rstat .l{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.12em;margin-top:2px}
+  .rentry{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:10px}
+  .rentry .rtop{display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap}
+  .rentry .rtitle{font-weight:700;font-size:15px}
+  .rentry .rdate{color:var(--muted);font-family:var(--mono);font-size:12px}
+  .rentry .rleg{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding:5px 0;font-size:13.5px}
+  .rentry .rleg:last-child{border-bottom:none}
+  .rentry .rres{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap}
+  .rentry .rnote{color:var(--muted);font-size:12.5px;line-height:1.6;margin-top:8px}
+  .rpill{display:inline-block;font-family:var(--mono);font-size:11px;font-weight:700;border-radius:999px;padding:3px 9px;vertical-align:2px}
+  .rpill.hit{background:var(--sage);color:#0a0a0a}
+  .rpill.pending{border:1px solid var(--amber);color:var(--amber)}
+  .rpill.miss{border:1px solid var(--bad);color:var(--bad)}
   .hidden{display:none!important}
   .parlayfab{display:none}
   @media(max-width:899px){
@@ -178,6 +193,7 @@
   <button role="tab" data-view="parlay" aria-selected="false">Parlay builder <span id="legCount"></span></button>
   <button role="tab" data-view="games" aria-selected="false">Games</button>
   <button role="tab" data-view="props" aria-selected="false">Props</button>
+  <button role="tab" data-view="record" aria-selected="false">Record</button>
 </nav>
 
 <div class="chips" id="leagueChips" aria-label="League"></div>
@@ -207,6 +223,12 @@
       <p class="note modesub" id="modeSub">Your slip, checked: tap any price on the board to add a leg — we work out the combined odds, estimated hit chance and payout in plain numbers.</p>
       <div class="slip" id="slip"></div>
       <div class="slip hidden" id="builder"></div>
+    </section>
+    <section id="recordPanel" class="hidden">
+      <h2>The public record — every slip and check, graded in the open</h2>
+      <div id="recordStats" style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0"></div>
+      <p class="note">The model builds one slip a day. We post it on X before tip-off and grade it after — the same way whether it wins or loses. Model checks get graded here too. Nothing on this page ever gets removed. Don't trust us — read the record.</p>
+      <div id="recordEntries"><div class="empty">Loading the record…</div></div>
     </section>
   </div>
 </main>
@@ -966,7 +988,7 @@ let currentView = "all";
 function setView(view){
   currentView = view;
   const fab = $("#parlayFab");
-  if (fab) fab.classList.toggle("hidden", view === "parlay");
+  if (fab) fab.classList.toggle("hidden", view === "parlay" || view === "record");
   state.view = view;
   window.scrollTo(0, 0); // switching tabs lands at the top, where the header/filters live
   document.querySelectorAll("nav.tabs button").forEach(b =>
@@ -974,6 +996,8 @@ function setView(view){
   $("#gamesPanel").classList.toggle("hidden", !(view === "all" || view === "games"));
   $("#propsPanel").classList.toggle("hidden", !(view === "all" || view === "props"));
   $("#parlayPanel").classList.toggle("hidden", !(view === "all" || view === "parlay"));
+  $("#recordPanel").classList.toggle("hidden", view !== "record");
+  if (view === "record") renderRecord();
   $("#marketChips").classList.toggle("hidden", !(view === "all" || view === "props"));
   $("#filterBar").classList.toggle("hidden", !(view === "all" || view === "props"));
   $("#layout").classList.toggle("all", view === "all");
@@ -1028,9 +1052,44 @@ $("#introClose").onclick = () => {
 })();
 
 renderChips();
+let recordLoaded = false;
+async function renderRecord(){
+  if (recordLoaded) return;
+  recordLoaded = true;
+  const box = $("#recordEntries"), statsBox = $("#recordStats");
+  try {
+    const r = await fetch("/api/record");
+    const d = await r.json();
+    const st = d.stats || { slips:{hit:0,miss:0,pending:0}, checks:{total:0}, deletedOrEdited:0 };
+    const rec = st.slips.hit + "\u2013" + st.slips.miss + (st.slips.pending ? ` (${st.slips.pending} pending)` : "");
+    statsBox.innerHTML = `
+      <div class="rstat"><div class="n">${rec}</div><div class="l">Daily slips (W\u2013L)</div></div>
+      <div class="rstat"><div class="n">${st.checks.total}</div><div class="l">Model checks posted</div></div>
+      <div class="rstat"><div class="n">${st.deletedOrEdited}</div><div class="l">Entries deleted or edited</div></div>`;
+    const pill = (e) => e.status === "hit" ? '<span class="rpill hit">HIT</span>' : e.status === "miss" ? '<span class="rpill miss">MISS</span>' : '<span class="rpill pending">PENDING</span>';
+    const entryHtml = (e) => `
+      <div class="rentry">
+        <div class="rtop"><div class="rtitle">${e.title} ${pill(e)}</div><div class="rdate">${e.entry_date || ""}</div></div>
+        <div style="margin-top:8px">${(e.legs||[]).map(l => `<div class="rleg"><span>${l.label}</span><span class="rres">${l.result || ""}</span></div>`).join("")}</div>
+        ${e.note ? `<div class="rnote">${e.note}</div>` : ""}
+        <div class="rnote">${e.post_url ? `<a href="${e.post_url}" target="_blank" rel="noopener" style="color:var(--sage)">Posted on X</a>` : ""}${e.ref_url ? ` \u00b7 <a href="${e.ref_url}" target="_blank" rel="noopener" style="color:var(--sage)">The play we checked</a>` : ""}</div>
+      </div>`;
+    const slips = d.entries.filter(e => e.kind === "slip");
+    const checks = d.entries.filter(e => e.kind === "check");
+    box.innerHTML =
+      (slips.length ? '<h2 style="margin-top:18px">Daily slips</h2>' + slips.map(entryHtml).join("") : "") +
+      (checks.length ? '<h2 style="margin-top:18px">Model checks</h2>' + checks.map(entryHtml).join("") : "") ||
+      '<div class="empty">No entries yet.</div>';
+  } catch {
+    box.innerHTML = '<div class="err">The record could not load — try refreshing.</div>';
+    recordLoaded = false;
+  }
+}
+
 const fabEl = $("#parlayFab");
 if (fabEl) fabEl.onclick = () => setView("parlay");
 setView("all");
+if (new URLSearchParams(location.search).get("view") === "record") setView("record");
 renderBuilder();
 fetchAccess();
 load();

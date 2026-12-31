@@ -373,6 +373,21 @@ async function initUserStore() {
       await pgPool.query(
         "CREATE INDEX IF NOT EXISTS users_stripe_customer_id_idx ON users (stripe_customer_id)"
       );
+      await pgPool.query(`
+        CREATE TABLE IF NOT EXISTS record_entries (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          title TEXT NOT NULL,
+          entry_date TEXT NOT NULL,
+          combined_odds TEXT,
+          note TEXT,
+          post_url TEXT,
+          ref_url TEXT,
+          status TEXT NOT NULL DEFAULT 'pending',
+          legs JSONB NOT NULL DEFAULT '[]',
+          counted INTEGER NOT NULL DEFAULT 1,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )`);
       storeBackend = "postgres";
       console.log("User store: Postgres (DATABASE_URL set).");
       return;
@@ -492,6 +507,190 @@ async function sessionUser(req) {
   const s = readSession(req);
   return s ? findUserById(s.uid) : null;
 }
+// ---- Public record store (v6) ------------------------------------------------
+// Same dual-backend pattern as users: Postgres when available, else a JSON
+// file at $DATA_DIR/record.json. Entries are created/graded only by owner
+// accounts (see handlers below); reads are public.
+const RECORD_FILE = path.join(DATA_DIR, "record.json");
+let recordEntries = []; // JSON fallback only
+
+function loadRecord() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(RECORD_FILE, "utf8"));
+    recordEntries = Array.isArray(parsed) ? parsed : [];
+  } catch {
+    recordEntries = [];
+  }
+}
+function saveRecord() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = RECORD_FILE + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(recordEntries, null, 2));
+  fs.renameSync(tmp, RECORD_FILE);
+}
+
+const RECORD_SEED = [
+  {
+    id: "slip-day2-2026-12-31", kind: "slip", counted: 1,
+    title: "Day 2 \u2014 the model's 3-leg",
+    entry_date: "Dec 31, 2026", combined_odds: "+642",
+    note: "Combined +642 \u2014 $10 pays $74.18. Posted before tip-off. Grade lands here tonight, win or lose.",
+    post_url: "https://x.com/blackslipapp/status/2138683650434883946", ref_url: null,
+    status: "pending",
+    legs: [
+      { label: "Quentin Grimes \u2014 Over 11.5 Points (BetRivers +100)", result: "tonight" },
+      { label: "Moussa Diabate \u2014 Under 20.5 PRA (FanDuel \u2212108)", result: "today" },
+      { label: "Bennett Stirtz \u2014 Over 12.5 PRA (BetRivers \u2212108)", result: "tonight" }
+    ]
+  },
+  {
+    id: "slip-day1-2026-12-30", kind: "slip", counted: 0,
+    title: "Day 1 \u2014 the builder's first slip",
+    entry_date: "Dec 30, 2026", combined_odds: null,
+    note: "Built by the parlay builder and placed on PrizePicks by our founder the day the site launched (Pistons 115, Pelicans 97) \u2014 before the public tracker started, so it's listed for completeness, not counted in the tracker record.",
+    post_url: null, ref_url: null,
+    status: "hit",
+    legs: [
+      { label: "Ausar Thompson \u2014 Under 25.5 PRA", result: "finished 21 \u2713" },
+      { label: "Daniss Jenkins \u2014 Over 23.5 PRA", result: "finished 26 \u2713" },
+      { label: "Derik Queen \u2014 Over 17.5 PRA", result: "finished 31 \u2713" }
+    ]
+  },
+  {
+    id: "check-1-2026-12-31", kind: "check", counted: 1,
+    title: "Check #1 \u2014 Action Network's \u201c+21.7% edge\u201d",
+    entry_date: "Dec 31, 2026", combined_odds: null,
+    note: "They called it their top PRO edge at +21.7%. Our model, using every book's actual market price, grades it ~50% \u2014 a coin flip; best price \u2212102 at FanDuel. The result gets graded here either way.",
+    post_url: "https://x.com/blackslipapp/status/2138699966872998214",
+    ref_url: "https://x.com/ActionNetworkHQ/status/2138696048097067483",
+    status: "pending",
+    legs: [
+      { label: "Dejounte Murray \u2014 Over 11.5 Points", result: "tonight, 9pm ET" }
+    ]
+  }
+];
+
+async function seedRecordIfEmpty() {
+  try {
+    if (pgPool) {
+      const r = await pgPool.query("SELECT COUNT(*)::int AS n FROM record_entries");
+      if (r.rows[0].n > 0) return;
+      for (const e of RECORD_SEED) {
+        await pgPool.query(
+          `INSERT INTO record_entries (id, kind, title, entry_date, combined_odds, note, post_url, ref_url, status, legs, counted)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (id) DO NOTHING`,
+          [e.id, e.kind, e.title, e.entry_date, e.combined_odds, e.note, e.post_url, e.ref_url, e.status, JSON.stringify(e.legs), e.counted]
+        );
+      }
+      console.log("Record store: seeded", RECORD_SEED.length, "entries.");
+    } else {
+      loadRecord();
+      if (recordEntries.length > 0) return;
+      recordEntries = RECORD_SEED.slice();
+      saveRecord();
+      console.log("Record store: seeded", RECORD_SEED.length, "entries (JSON).");
+    }
+  } catch (err) {
+    console.error("Record seed failed:", err.message);
+  }
+}
+
+async function listRecordEntries() {
+  if (pgPool) {
+    const r = await pgPool.query(
+      "SELECT id, kind, title, entry_date, combined_odds, note, post_url, ref_url, status, legs, counted FROM record_entries ORDER BY created_at DESC"
+    );
+    return r.rows.map((row) => ({ ...row, legs: Array.isArray(row.legs) ? row.legs : JSON.parse(row.legs || "[]") }));
+  }
+  loadRecord();
+  return recordEntries.slice().reverse();
+}
+
+async function addRecordEntry(e) {
+  if (pgPool) {
+    await pgPool.query(
+      `INSERT INTO record_entries (id, kind, title, entry_date, combined_odds, note, post_url, ref_url, status, legs, counted)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [e.id, e.kind, e.title, e.entry_date, e.combined_odds, e.note, e.post_url, e.ref_url, e.status, JSON.stringify(e.legs), e.counted]
+    );
+  } else {
+    loadRecord();
+    recordEntries.push(e);
+    saveRecord();
+  }
+}
+
+async function gradeRecordEntry(id, status, legs) {
+  if (pgPool) {
+    const r = await pgPool.query(
+      "UPDATE record_entries SET status = $2, legs = $3 WHERE id = $1",
+      [id, status, JSON.stringify(legs)]
+    );
+    return r.rowCount > 0;
+  }
+  loadRecord();
+  const e = recordEntries.find((x) => x.id === id);
+  if (!e) return false;
+  e.status = status;
+  if (Array.isArray(legs)) e.legs = legs;
+  saveRecord();
+  return true;
+}
+
+function recordStats(entries) {
+  const slips = entries.filter((e) => e.kind === "slip" && e.counted);
+  const checks = entries.filter((e) => e.kind === "check");
+  const tally = (arr) => ({
+    total: arr.length,
+    hit: arr.filter((e) => e.status === "hit").length,
+    miss: arr.filter((e) => e.status === "miss").length,
+    pending: arr.filter((e) => e.status === "pending").length,
+  });
+  return { slips: tally(slips), checks: tally(checks), deletedOrEdited: 0 };
+}
+
+async function handleRecordGet(req, res) {
+  const entries = await listRecordEntries();
+  return sendJson(res, 200, { entries, stats: recordStats(entries) });
+}
+
+async function handleRecordAdd(req, res) {
+  const user = await sessionUser(req);
+  if (!isOwnerUser(user)) return sendJson(res, 403, { error: "owner_required" });
+  const body = await readJsonBody(req);
+  if (!body) return sendJson(res, 400, { error: "invalid_json" });
+  const kind = body.kind === "check" ? "check" : "slip";
+  const title = String(body.title || "").trim();
+  if (!title) return sendJson(res, 400, { error: "title_required" });
+  const e = {
+    id: String(body.id || `entry-${Date.now()}`),
+    kind,
+    title,
+    entry_date: String(body.entry_date || ""),
+    combined_odds: body.combined_odds ? String(body.combined_odds) : null,
+    note: body.note ? String(body.note) : null,
+    post_url: body.post_url ? String(body.post_url) : null,
+    ref_url: body.ref_url ? String(body.ref_url) : null,
+    status: ["pending", "hit", "miss"].includes(body.status) ? body.status : "pending",
+    legs: Array.isArray(body.legs) ? body.legs : [],
+    counted: body.counted === 0 ? 0 : 1,
+  };
+  await addRecordEntry(e);
+  return sendJson(res, 200, { ok: true, id: e.id });
+}
+
+async function handleRecordGrade(req, res) {
+  const user = await sessionUser(req);
+  if (!isOwnerUser(user)) return sendJson(res, 403, { error: "owner_required" });
+  const body = await readJsonBody(req);
+  if (!body) return sendJson(res, 400, { error: "invalid_json" });
+  const status = ["pending", "hit", "miss"].includes(body.status) ? body.status : null;
+  if (!body.id || !status) return sendJson(res, 400, { error: "id_and_status_required" });
+  const ok = await gradeRecordEntry(String(body.id), status, Array.isArray(body.legs) ? body.legs : null);
+  if (!ok) return sendJson(res, 404, { error: "not_found" });
+  return sendJson(res, 200, { ok: true });
+}
+
 function isOwnerUser(user) {
   // v4: decided ONLY from the account's stored email (reached via the
   // signed session cookie -> user record). Never from anything the
@@ -1116,6 +1315,9 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/checkout" && req.method === "POST") return await handleCheckout(req, res);
     if (url.pathname === "/api/portal" && req.method === "POST") return await handlePortal(req, res);
     if (url.pathname === "/api/stripe/webhook" && req.method === "POST") return await handleWebhook(req, res);
+    if (url.pathname === "/api/record" && req.method === "GET") return await handleRecordGet(req, res);
+    if (url.pathname === "/api/record" && req.method === "POST") return await handleRecordAdd(req, res);
+    if (url.pathname === "/api/record/grade" && req.method === "POST") return await handleRecordGrade(req, res);
     if (url.pathname.startsWith("/api/")) {
       return sendJson(res, 404, { error: "Unknown API endpoint" });
     }
@@ -1126,7 +1328,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-initUserStore().then(() => server.listen(PORT, () => {
+initUserStore().then(() => seedRecordIfEmpty()).then(() => server.listen(PORT, () => {
   console.log(`blackslip. (The Odds API) running at http://localhost:${PORT}`);
   console.log(
     API_KEY
