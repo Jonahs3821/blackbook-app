@@ -93,6 +93,30 @@
   .buildbtn:disabled{opacity:.45;cursor:default}
   .usebtn{width:100%;background:var(--panel2);color:var(--ink);border:1px solid var(--muted);border-radius:10px;padding:11px;font-size:14px;cursor:pointer;margin-top:10px;min-height:44px}
   footer{border-top:1px solid var(--line);color:var(--muted);font-size:12px;line-height:1.6;padding:16px;max-width:1200px;margin:0 auto}
+  /* v2: account bar, auth modal, paywall card, age gate, checkout note */
+  .accountbar{display:flex;gap:8px;align-items:center;padding:10px 16px 0;flex-wrap:wrap}
+  .accountbar .who{color:var(--muted);font-size:13px}
+  .accountbar button{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:13px;cursor:pointer;min-height:38px}
+  .accountbar button.primary{background:var(--ink);color:#0a0a0a;font-weight:700;border-color:var(--ink)}
+  .checkoutnote{margin:10px 16px 0;background:var(--panel);border:1px solid var(--sage);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.5;color:var(--ink)}
+  .agegate{margin:10px 16px 0;background:var(--panel);border:1px solid var(--amber);border-radius:10px;padding:12px;font-size:14px;line-height:1.5}
+  .agegate .rowbtns{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  .agegate button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:8px 14px;font-size:14px;cursor:pointer;min-height:40px}
+  .agegate button.primary{background:var(--ink);color:#0a0a0a;font-weight:700;border-color:var(--ink)}
+  .paywall{border:1px dashed var(--line);border-radius:10px;padding:22px 18px;text-align:center}
+  .paywall h3{margin:0 0 8px;font-size:16px}
+  .paywall p{color:var(--muted);font-size:14px;line-height:1.5;margin:0 0 14px}
+  .paywall button{background:var(--ink);color:#0a0a0a;font-weight:700;border:none;border-radius:10px;padding:12px 18px;font-size:15px;cursor:pointer;min-height:48px}
+  .modalwrap{position:fixed;inset:0;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}
+  .modal{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px;width:100%;max-width:360px}
+  .modal h3{margin:0 0 6px;font-size:17px}
+  .modal label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px;text-transform:uppercase;letter-spacing:.08em}
+  .modal input{width:100%;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:11px;font-size:15px;min-height:44px;font-family:var(--sans)}
+  .modal .merr{color:var(--bad);font-size:13px;min-height:18px;margin-top:8px;line-height:1.4}
+  .modal .msubmit{width:100%;background:var(--ink);color:#0a0a0a;font-weight:700;border:none;border-radius:10px;padding:12px;font-size:15px;cursor:pointer;margin-top:10px;min-height:48px}
+  .modal .mswitch{background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;margin-top:8px;width:100%;min-height:36px}
+  .modal .mclose{float:right;background:none;border:none;color:var(--muted);cursor:pointer;font-size:16px;min-width:36px;min-height:36px}
+  @media(max-width:640px){.accountbar{padding-left:12px;padding-right:12px}.agegate,.checkoutnote{margin-left:12px;margin-right:12px}}
   .hidden{display:none!important}
   @media(max-width:640px){
     header{padding:12px 12px 2px}
@@ -114,6 +138,18 @@
   <div><h1>blackslip.</h1><div class="tag">Don't bet the first price you see.</div></div>
   <span class="live" id="statusBadge">LOADING</span>
 </header>
+
+<div class="agegate hidden" id="ageGate">
+  <strong>21+ only.</strong> blackslip. is a sports-betting odds tool for adults 21 and older. Confirm your age to keep browsing.
+  <div class="rowbtns">
+    <button class="primary" id="ageYes">I'm 21 or older</button>
+    <button id="ageNo">I'm under 21</button>
+  </div>
+  <div class="note hidden" id="ageNoNote" style="margin-top:8px">Sorry — blackslip. is only for people 21+. Please come back when you're of legal betting age in your state.</div>
+</div>
+
+<div class="accountbar hidden" id="accountBar"></div>
+<div class="checkoutnote hidden" id="checkoutNote"></div>
 
 <div class="intro" id="introStrip">
   <span>New to this? <b>+150</b> means a $10 bet wins $15. <b>−110</b> means bet $11 to win $10.
@@ -175,6 +211,22 @@
   Bet responsibly. If gambling stops being fun, call or text <strong>1-800-GAMBLER</strong>.
 </footer>
 
+<div class="modalwrap hidden" id="authModal">
+  <div class="modal">
+    <button class="mclose" id="authClose" aria-label="Close">✕</button>
+    <h3 id="authTitle">Log in</h3>
+    <form id="authForm">
+      <label for="authEmail">Email</label>
+      <input type="email" id="authEmail" autocomplete="email" required>
+      <label for="authPassword">Password</label>
+      <input type="password" id="authPassword" autocomplete="current-password" required>
+      <div class="merr" id="authError"></div>
+      <button class="msubmit" type="submit" id="authSubmit">Log in</button>
+    </form>
+    <button class="mswitch" id="authSwitch">New here? Create an account</button>
+  </div>
+</div>
+
 <script>
 "use strict";
 const LEAGUES = [
@@ -190,6 +242,7 @@ const state = {
   games:[], props:[], propsError:null, legs:[], meta:{},
   filters:{ q:"", book:"", minEdge:"" },
   collapsedGames:new Set(), slipNote:null, parlayMode:"check",
+  access:{ loggedIn:false, subscribed:false, paywallEnabled:false, email:null }, propsPaywall:false,
 };
 
 const $ = (s) => document.querySelector(s);
@@ -286,7 +339,9 @@ function renderGames(){
   const el = $("#games");
   if (!state.games.length){ el.innerHTML = '<div class="empty">No games listed right now for this league.</div>'; return; }
   const sorted = [...state.games].sort((a,b) => (gameMaxEdge(b) ?? -Infinity) - (gameMaxEdge(a) ?? -Infinity));
-  el.innerHTML = sorted.map((g, gi) => {
+  const tasteNote = state.meta.paywallLimited
+    ? '<div class="empty" style="margin-bottom:10px">Free taste — the first 3 games. Subscribers see the full board, all props, and the parlay builder.</div>' : "";
+  el.innerHTML = tasteNote + sorted.map((g, gi) => {
     const fair = fairChances(g), best = bestPrices(g);
     const when = g.commence_time ? new Date(g.commence_time).toLocaleString([], {weekday:"short", hour:"numeric", minute:"2-digit"}) : "";
     const gk = `${g.away_team} @ ${g.home_team}`;
@@ -392,6 +447,14 @@ function bookLine(r){
 
 function renderProps(){
   const el = $("#props");
+  if (state.propsPaywall){
+    el.innerHTML = `<div class="paywall"><h3>Props are for subscribers</h3>
+      <p>You're on the free taste — the first 3 games, no props. Subscribers get every game, all player props (Points, PRA, combos and more), and the parlay builder for $19.99/month.</p>
+      <button id="paywallSubscribe">Subscribe — $19.99/mo</button></div>`;
+    const pb = $("#paywallSubscribe");
+    if (pb) pb.onclick = startCheckout;
+    return;
+  }
   if (state.propsError){ el.innerHTML = `<div class="err">${esc(state.propsError)}</div>`; return; }
   if (!state.props.length){ el.innerHTML = '<div class="empty">No props listed right now for this market.</div>'; return; }
   const { q, book, minEdge } = state.filters;
@@ -630,6 +693,7 @@ function renderBuilder(){
     `<button data-${attr}="${esc(v)}" aria-pressed="${String(isOn(v))}">${esc(label)}</button>`).join("");
   el.innerHTML = `
     ${isNBA ? "" : '<p class="warn">Build me one is NBA-only for now — switch the league to NBA to use it. Check mine works for every league.</p>'}
+    ${state.propsPaywall ? '<p class="warn">The builder runs on player props, which are subscribers-only — subscribe to build slips.</p>' : ""}
     <div class="bgroup"><div class="blabel">Legs</div><div class="bchips">
       ${[2,3,4,5].map(n => `<button data-blegs="${n}" aria-pressed="${String(builder.legs === n)}">${n}</button>`).join("")}
     </div></div>
@@ -720,6 +784,114 @@ function setParlayMode(mode){
 $("#modeCheck").onclick = () => setParlayMode("check");
 $("#modeBuild").onclick = () => setParlayMode("build");
 
+/* ---------- Accounts, checkout, paywall (v2) ---------- */
+let authMode = "login";
+async function fetchAccess(){
+  try {
+    const r = await fetch("/api/auth/me");
+    const j = await r.json();
+    state.access = {
+      loggedIn: !!j.loggedIn, subscribed: !!j.subscribed,
+      paywallEnabled: !!j.paywallEnabled, email: j.email || null,
+    };
+  } catch (e) {
+    state.access = { loggedIn:false, subscribed:false, paywallEnabled:false, email:null };
+  }
+  renderAccount();
+}
+function renderAccount(){
+  const bar = $("#accountBar");
+  const a = state.access;
+  if (!a.paywallEnabled){ bar.classList.add("hidden"); bar.innerHTML = ""; return; }
+  bar.classList.remove("hidden");
+  if (!a.loggedIn){
+    bar.innerHTML = `<span class="who">Free taste: first 3 games, no props.</span>
+      <button id="accLogin">Log in</button>
+      <button class="primary" id="accSignup">Sign up</button>`;
+    $("#accLogin").onclick = () => openAuth("login");
+    $("#accSignup").onclick = () => openAuth("signup");
+  } else if (a.subscribed){
+    bar.innerHTML = `<span class="who">${esc(a.email || "")} · subscribed</span>
+      <button id="accPortal">Manage subscription</button>
+      <button id="accLogout">Log out</button>`;
+    $("#accPortal").onclick = startPortal;
+    $("#accLogout").onclick = doLogout;
+  } else {
+    bar.innerHTML = `<span class="who">${esc(a.email || "")}</span>
+      <button class="primary" id="accSubscribe">Subscribe — $19.99/mo</button>
+      <button id="accLogout">Log out</button>`;
+    $("#accSubscribe").onclick = startCheckout;
+    $("#accLogout").onclick = doLogout;
+  }
+}
+function openAuth(mode){
+  authMode = mode;
+  $("#authTitle").textContent = mode === "signup" ? "Create your account" : "Log in";
+  $("#authSubmit").textContent = mode === "signup" ? "Sign up" : "Log in";
+  $("#authSwitch").textContent = mode === "signup" ? "Already have an account? Log in" : "New here? Create an account";
+  $("#authPassword").setAttribute("autocomplete", mode === "signup" ? "new-password" : "current-password");
+  $("#authError").textContent = "";
+  $("#authModal").classList.remove("hidden");
+}
+function closeAuth(){ $("#authModal").classList.add("hidden"); }
+$("#authClose").onclick = closeAuth;
+$("#authModal").addEventListener("click", (e) => { if (e.target === $("#authModal")) closeAuth(); });
+$("#authSwitch").onclick = () => openAuth(authMode === "signup" ? "login" : "signup");
+$("#authForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const errEl = $("#authError");
+  errEl.textContent = "";
+  try {
+    const r = await fetch(authMode === "signup" ? "/api/auth/signup" : "/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: $("#authEmail").value.trim(), password: $("#authPassword").value }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok){
+      errEl.textContent =
+        j.error === "email_in_use" ? "That email already has an account — try logging in." :
+        j.error === "password_too_short" ? "Password needs at least 8 characters." :
+        j.error === "invalid_email" ? "That email doesn't look right." :
+        j.error === "invalid_credentials" ? "Email or password doesn't match." :
+        "Something went wrong — try again.";
+      return;
+    }
+    closeAuth();
+    await fetchAccess();
+    load();
+  } catch (err) {
+    errEl.textContent = "Could not reach the server — try again.";
+  }
+});
+async function doLogout(){
+  try { await fetch("/api/auth/logout", { method: "POST" }); } catch (e) {}
+  await fetchAccess();
+  load();
+}
+async function startCheckout(){
+  if (!state.access.loggedIn){ openAuth("signup"); return; }
+  try {
+    const r = await fetch("/api/checkout", { method: "POST" });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.url){ window.location.href = j.url; return; }
+    if (r.status === 401){ openAuth("login"); return; }
+    alert("Checkout didn't start — try again in a moment.");
+  } catch (e) {
+    alert("Could not reach the server — try again.");
+  }
+}
+async function startPortal(){
+  try {
+    const r = await fetch("/api/portal", { method: "POST" });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.url){ window.location.href = j.url; return; }
+    alert("Couldn't open subscription management — try again in a moment.");
+  } catch (e) {
+    alert("Could not reach the server — try again.");
+  }
+}
+
 /* ---------- Loading, chips, filters, views ---------- */
 async function load(){
   $("#statusBadge").textContent = "LOADING";
@@ -735,8 +907,11 @@ async function load(){
     badge.textContent = state.meta.source === "keyed" ? "LIVE" : "LIVE · PREVIEW";
     badge.classList.toggle("demo", state.meta.source !== "keyed");
     const props = await propsRes.json();
-    if (!propsRes.ok){ state.props = []; state.propsError = props.hint || props.error || "Props unavailable."; }
-    else { state.props = props.props || []; state.propsError = null; }
+    if (propsRes.status === 403 && props.error === "subscription_required"){
+      state.props = []; state.propsError = null; state.propsPaywall = true;
+    }
+    else if (!propsRes.ok){ state.props = []; state.propsError = props.hint || props.error || "Props unavailable."; state.propsPaywall = false; }
+    else { state.props = props.props || []; state.propsError = null; state.propsPaywall = false; }
   } catch (e) {
     state.games = []; state.props = [];
     state.propsError = "Could not reach the blackslip. server.";
@@ -802,9 +977,45 @@ $("#introClose").onclick = () => {
   try { localStorage.setItem("blackbook.introDismissed", "1"); } catch (e) {}
 };
 
+/* Checkout return (?checkout=success / ?checkout=cancelled). On success the
+   webhook may land a beat after the redirect, so re-check access a few
+   times before reloading the board. */
+(async function checkoutReturn(){
+  const c = new URLSearchParams(window.location.search).get("checkout");
+  if (!c) return;
+  const note = $("#checkoutNote");
+  if (c === "cancelled"){
+    note.textContent = "Checkout cancelled — no charge was made.";
+    note.classList.remove("hidden");
+  } else if (c === "success"){
+    note.textContent = "Welcome — your subscription is activating. The full board unlocks as soon as Stripe confirms (usually a few seconds).";
+    note.classList.remove("hidden");
+    for (let i = 0; i < 3 && !state.access.subscribed; i++){
+      await new Promise(r => setTimeout(r, 2000));
+      await fetchAccess();
+    }
+    load();
+  }
+})();
+
+/* 21+ age gate: first visit only, remembered on this device. (The footer
+   has always carried 21+ copy; this is the actual confirm strip.) */
+(function ageGate(){
+  let ok = false;
+  try { ok = localStorage.getItem("blackslip.ageConfirmed") === "1"; } catch (e) {}
+  if (ok) return;
+  $("#ageGate").classList.remove("hidden");
+  $("#ageYes").onclick = () => {
+    try { localStorage.setItem("blackslip.ageConfirmed", "1"); } catch (e) {}
+    $("#ageGate").classList.add("hidden");
+  };
+  $("#ageNo").onclick = () => { $("#ageNoNote").classList.remove("hidden"); };
+})();
+
 renderChips();
 setView("all");
 renderBuilder();
+fetchAccess();
 load();
 </script>
 </body>

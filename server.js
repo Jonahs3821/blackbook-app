@@ -72,16 +72,34 @@
  *   softened by the 120s cache. The $30 tier (20k credits/mo) will not
  *   stretch as far as ParlayAPI's flat 3-credit props pages did.
  */
+/*
+ * ---- v2 additions (this file) -------------------------------------------
+ * Subscriber accounts + Stripe paywall on top of the v1 board:
+ *   - Email/password accounts, scrypt hashing, HMAC-signed session cookies
+ *     (Node crypto only — no npm packages anywhere in this app).
+ *   - Stripe via plain HTTPS calls to api.stripe.com (no stripe package):
+ *     Checkout Sessions for the $19.99/mo price, Billing Portal, and a
+ *     signature-verified webhook that keeps subStatus in sync.
+ *   - Paywall: free/anonymous visitors get a taste (first 3 games, no
+ *     props); subscribers get the full board. If the Stripe/session
+ *     secrets are not set, the paywall is DISABLED and the board serves
+ *     open exactly like v1 (with a boot warning), mirroring the keyless
+ *     ODDS_API_KEY behavior.
+ * New env vars: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, SESSION_SECRET,
+ * DATA_DIR (optional). See V2_NOTES.md.
+ */
 "use strict";
 
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const { URL } = require("node:url");
+const crypto = require("node:crypto");
+const https = require("node:https");
 
 const PORT = Number(process.env.PORT || 3000);
 const API_KEY = (process.env.ODDS_API_KEY || "").trim();
-const API_BASE = "https://api.the-odds-api.com/v4";
+const API_BASE = process.env.ODDS_API_BASE || "https://api.the-odds-api.com/v4";
 const PUBLIC_DIR = path.join(__dirname, "public");
 
 // ---- Allowlists (validate everything the client asks for) ------------------
@@ -220,6 +238,415 @@ function noKey(res) {
     hint: "Set ODDS_API_KEY in the environment and restart: ODDS_API_KEY=your-key node server.js",
   });
 }
+// ============================================================================
+// v2: accounts, Stripe, paywall (stdlib only: crypto + https)
+// ----------------------------------------------------------------------------
+// USER STORE LIMITATION (v1): users live in a JSON file on local disk
+// (DATA_DIR/users.json, default ./data/users.json) with atomic writes
+// (write temp file, then rename). Render's filesystem is EPHEMERAL — the
+// disk is wiped on redeploys and restarts, which would delete every
+// account and subscription link. Acceptable for a first wiring test only;
+// the follow-up before real launch is a real database (e.g. Render
+// Postgres) behind this same load/save/find interface.
+// ============================================================================
+
+const STRIPE_SECRET_KEY = (process.env.STRIPE_SECRET_KEY || "").trim();
+const STRIPE_WEBHOOK_SECRET = (process.env.STRIPE_WEBHOOK_SECRET || "").trim();
+const SESSION_SECRET = (process.env.SESSION_SECRET || "").trim();
+const STRIPE_PRICE_ID = "price_1UsXRxGSCcS9XOBFvlSVNb09"; // blackslip subscription, $19.99/mo
+const SITE_BASE = "https://blackslip.app";
+const FREE_TASTE_GAMES = 3;
+// The paywall is active only when the secrets it needs exist. Without them
+// the server boots and serves the open board exactly like v1.
+const PAYWALL_ENABLED = Boolean(STRIPE_SECRET_KEY && SESSION_SECRET);
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
+const USERS_FILE = path.join(DATA_DIR, "users.json");
+
+// ---- User store --------------------------------------------------------------
+let users = [];
+function loadUsers() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(USERS_FILE, "utf8"));
+    users = Array.isArray(parsed) ? parsed : [];
+  } catch {
+    users = [];
+  }
+}
+function saveUsers() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = `${USERS_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(users, null, 2));
+  fs.renameSync(tmp, USERS_FILE); // atomic replace: a crash never half-writes
+}
+loadUsers();
+const findUserByEmail = (email) => users.find((u) => u.email === email) || null;
+const findUserById = (id) => users.find((u) => u.id === id) || null;
+const findUserByCustomer = (cid) =>
+  users.find((u) => u.stripeCustomerId && u.stripeCustomerId === cid) || null;
+
+// ---- Passwords (scrypt, per-user salt) ---------------------------------------
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(password, salt, 64);
+  return { salt: salt.toString("hex"), hash: hash.toString("hex") };
+}
+function verifyPassword(password, user) {
+  const candidate = crypto.scryptSync(password, Buffer.from(user.pwSalt, "hex"), 64);
+  const stored = Buffer.from(user.pwHash, "hex");
+  return candidate.length === stored.length && crypto.timingSafeEqual(candidate, stored);
+}
+
+// ---- Sessions: HMAC-signed cookie, httpOnly, 30 days --------------------------
+const SESSION_COOKIE = "bs_session";
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+function signSession(payloadObj) {
+  const body = Buffer.from(JSON.stringify(payloadObj)).toString("base64url");
+  const sig = crypto.createHmac("sha256", SESSION_SECRET).update(body).digest("base64url");
+  return `${body}.${sig}`;
+}
+function readSession(req) {
+  if (!SESSION_SECRET) return null;
+  const header = req.headers.cookie || "";
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() !== SESSION_COOKIE) continue;
+    const value = part.slice(eq + 1).trim();
+    const dot = value.lastIndexOf(".");
+    if (dot < 1) return null;
+    const body = value.slice(0, dot);
+    const sig = value.slice(dot + 1);
+    const expected = crypto.createHmac("sha256", SESSION_SECRET).update(body).digest("base64url");
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    try {
+      const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+      if (!payload.uid || !payload.exp || payload.exp < Date.now()) return null;
+      return payload;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+function sessionUser(req) {
+  const s = readSession(req);
+  return s ? findUserById(s.uid) : null;
+}
+function isSubscribedUser(user) {
+  // past_due and canceled do NOT unlock the board; the webhook keeps
+  // subStatus synced with Stripe's own status string.
+  return Boolean(user && (user.subStatus === "active" || user.subStatus === "trialing"));
+}
+function setSessionCookie(req, res, value, maxAgeSec) {
+  const secure = String(req.headers["x-forwarded-proto"] || "").includes("https") ? "; Secure" : "";
+  res.setHeader(
+    "Set-Cookie",
+    `${SESSION_COOKIE}=${value}; HttpOnly; Path=/; Max-Age=${maxAgeSec}; SameSite=Lax${secure}`
+  );
+}
+function startSession(req, res, userId) {
+  setSessionCookie(req, res, signSession({ uid: userId, exp: Date.now() + SESSION_TTL_MS }),
+    Math.floor(SESSION_TTL_MS / 1000));
+}
+
+// ---- Request body helpers ------------------------------------------------------
+function readBody(req, limit = 65536) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > limit) {
+        reject(new Error("body_too_large"));
+        req.destroy();
+      } else {
+        chunks.push(c);
+      }
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+async function readJsonBody(req) {
+  const buf = await readBody(req);
+  try {
+    return JSON.parse(buf.toString("utf8") || "{}");
+  } catch {
+    return null;
+  }
+}
+
+// ---- Stripe API over plain HTTPS (form-encoded, Basic auth) -------------------
+function flattenForm(obj, prefix, out) {
+  out = out || {};
+  for (const [k, v] of Object.entries(obj)) {
+    const key = prefix ? `${prefix}[${k}]` : k;
+    if (Array.isArray(v)) {
+      v.forEach((item, i) => {
+        if (item && typeof item === "object") flattenForm(item, `${key}[${i}]`, out);
+        else out[`${key}[${i}]`] = String(item);
+      });
+    } else if (v && typeof v === "object") {
+      flattenForm(v, key, out);
+    } else if (v !== undefined && v !== null) {
+      out[key] = String(v);
+    }
+  }
+  return out;
+}
+function stripeRequest(method, pathname, params) {
+  return new Promise((resolve, reject) => {
+    const body = new URLSearchParams(flattenForm(params || {})).toString();
+    const req = https.request(
+      {
+        hostname: "api.stripe.com",
+        path: pathname,
+        method,
+        headers: {
+          Authorization: "Basic " + Buffer.from(`${STRIPE_SECRET_KEY}:`).toString("base64"),
+          "Content-Type": "application/x-www-form-urlencoded",
+          "Content-Length": Buffer.byteLength(body),
+        },
+      },
+      (resp) => {
+        const chunks = [];
+        resp.on("data", (c) => chunks.push(c));
+        resp.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          let data;
+          try {
+            data = JSON.parse(text);
+          } catch {
+            data = { raw: text.slice(0, 500) };
+          }
+          resolve({ status: resp.statusCode, data });
+        });
+      }
+    );
+    req.on("error", reject);
+    req.write(body);
+    req.end();
+  });
+}
+function stripeError(res, r) {
+  const detail =
+    (r.data && r.data.error && r.data.error.message) || `Stripe HTTP ${r.status}`;
+  return sendJson(res, 502, { error: "stripe_error", detail });
+}
+
+// ---- Auth handlers ---------------------------------------------------------------
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+async function handleSignup(req, res) {
+  if (!PAYWALL_ENABLED) return sendJson(res, 503, { error: "accounts_not_configured" });
+  const body = await readJsonBody(req);
+  if (!body) return sendJson(res, 400, { error: "invalid_json" });
+  const email = String(body.email || "").trim().toLowerCase();
+  const password = String(body.password || "");
+  if (!EMAIL_RE.test(email)) return sendJson(res, 400, { error: "invalid_email" });
+  if (password.length < 8) return sendJson(res, 400, { error: "password_too_short" });
+  if (findUserByEmail(email)) return sendJson(res, 409, { error: "email_in_use" });
+  const { salt, hash } = hashPassword(password);
+  const user = {
+    id: crypto.randomUUID(),
+    email,
+    pwHash: hash,
+    pwSalt: salt,
+    stripeCustomerId: null,
+    stripeSubscriptionId: null,
+    subStatus: "none",
+    createdAt: new Date().toISOString(),
+  };
+  users.push(user);
+  saveUsers();
+  startSession(req, res, user.id);
+  return sendJson(res, 200, { ok: true, subscribed: false });
+}
+
+async function handleLogin(req, res) {
+  if (!PAYWALL_ENABLED) return sendJson(res, 503, { error: "accounts_not_configured" });
+  const body = await readJsonBody(req);
+  if (!body) return sendJson(res, 400, { error: "invalid_json" });
+  const email = String(body.email || "").trim().toLowerCase();
+  const user = findUserByEmail(email);
+  if (!user || !verifyPassword(String(body.password || ""), user)) {
+    return sendJson(res, 401, { error: "invalid_credentials" });
+  }
+  startSession(req, res, user.id);
+  return sendJson(res, 200, { ok: true, subscribed: isSubscribedUser(user) });
+}
+
+function handleLogout(req, res) {
+  setSessionCookie(req, res, "", 0);
+  return sendJson(res, 200, { ok: true });
+}
+
+function handleMe(req, res) {
+  const user = sessionUser(req);
+  return sendJson(res, 200, {
+    loggedIn: Boolean(user),
+    email: user ? user.email : null,
+    subscribed: isSubscribedUser(user),
+    paywallEnabled: PAYWALL_ENABLED,
+  });
+}
+
+function handleAccess(req, res) {
+  const user = sessionUser(req);
+  return sendJson(res, 200, {
+    loggedIn: Boolean(user),
+    // With the paywall disabled there is nothing to unlock: report
+    // subscribed=true so the frontend never gates the open board.
+    subscribed: PAYWALL_ENABLED ? isSubscribedUser(user) : true,
+    paywallEnabled: PAYWALL_ENABLED,
+  });
+}
+
+// ---- Checkout + Billing Portal -----------------------------------------------------
+async function handleCheckout(req, res) {
+  if (!PAYWALL_ENABLED) return sendJson(res, 503, { error: "accounts_not_configured" });
+  const user = sessionUser(req);
+  if (!user) return sendJson(res, 401, { error: "login_required" });
+  const params = {
+    mode: "subscription",
+    success_url: `${SITE_BASE}/?checkout=success`,
+    cancel_url: `${SITE_BASE}/?checkout=cancelled`,
+    line_items: [{ price: STRIPE_PRICE_ID, quantity: 1 }],
+    metadata: { blackslip_user_id: user.id },
+  };
+  if (user.stripeCustomerId) params.customer = user.stripeCustomerId;
+  else params.customer_email = user.email;
+  let r;
+  try {
+    r = await stripeRequest("POST", "/v1/checkout/sessions", params);
+  } catch (err) {
+    return sendJson(res, 502, { error: "stripe_unreachable", detail: String(err.message || err) });
+  }
+  if (r.status !== 200 || !r.data || !r.data.url) return stripeError(res, r);
+  // When an existing customer was passed, Stripe echoes it back; when the
+  // customer is created at payment time it arrives via the webhook instead.
+  if (r.data.customer && user.stripeCustomerId !== r.data.customer) {
+    user.stripeCustomerId = r.data.customer;
+    saveUsers();
+  }
+  return sendJson(res, 200, { url: r.data.url });
+}
+
+async function handlePortal(req, res) {
+  if (!PAYWALL_ENABLED) return sendJson(res, 503, { error: "accounts_not_configured" });
+  const user = sessionUser(req);
+  if (!user) return sendJson(res, 401, { error: "login_required" });
+  if (!user.stripeCustomerId) return sendJson(res, 400, { error: "no_billing_account" });
+  let r;
+  try {
+    r = await stripeRequest("POST", "/v1/billing_portal/sessions", {
+      customer: user.stripeCustomerId,
+      return_url: `${SITE_BASE}/`,
+    });
+  } catch (err) {
+    return sendJson(res, 502, { error: "stripe_unreachable", detail: String(err.message || err) });
+  }
+  if (r.status !== 200 || !r.data || !r.data.url) return stripeError(res, r);
+  return sendJson(res, 200, { url: r.data.url });
+}
+
+// ---- Stripe webhook (raw body, HMAC-verified) ---------------------------------------
+function verifyStripeSignature(rawBody, sigHeader) {
+  if (!sigHeader) return false;
+  let t = null;
+  const v1s = [];
+  for (const piece of String(sigHeader).split(",")) {
+    const idx = piece.indexOf("=");
+    if (idx < 0) continue;
+    const k = piece.slice(0, idx).trim();
+    const v = piece.slice(idx + 1).trim();
+    if (k === "t") t = v;
+    else if (k === "v1") v1s.push(v);
+  }
+  if (!t || v1s.length === 0) return false;
+  if (Math.abs(Date.now() / 1000 - Number(t)) > 300) return false; // 5-min tolerance
+  const expected = crypto
+    .createHmac("sha256", STRIPE_WEBHOOK_SECRET)
+    .update(`${t}.`)
+    .update(rawBody)
+    .digest("hex");
+  return v1s.some((v) => {
+    const a = Buffer.from(v);
+    const b = Buffer.from(expected);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  });
+}
+
+async function handleWebhook(req, res) {
+  if (!STRIPE_WEBHOOK_SECRET) return sendJson(res, 503, { error: "webhook_not_configured" });
+  const raw = await readBody(req, 1024 * 1024);
+  if (!verifyStripeSignature(raw, req.headers["stripe-signature"])) {
+    return sendJson(res, 400, { error: "invalid_signature" });
+  }
+  let event;
+  try {
+    event = JSON.parse(raw.toString("utf8"));
+  } catch {
+    return sendJson(res, 400, { error: "invalid_payload" });
+  }
+  const obj = (event.data && event.data.object) || {};
+  const customerId = typeof obj.customer === "string" ? obj.customer : obj.customer && obj.customer.id;
+  let user = customerId ? findUserByCustomer(customerId) : null;
+  switch (event.type) {
+    case "checkout.session.completed": {
+      if (!user) {
+        const email =
+          (obj.customer_details && obj.customer_details.email) || obj.customer_email || null;
+        if (email) user = findUserByEmail(String(email).toLowerCase());
+      }
+      if (user) {
+        if (customerId) user.stripeCustomerId = customerId;
+        if (obj.subscription) {
+          user.stripeSubscriptionId =
+            typeof obj.subscription === "string" ? obj.subscription : obj.subscription.id;
+        }
+        // Payment completed; customer.subscription.updated will correct
+        // this if Stripe reports a different status right after.
+        user.subStatus = "active";
+      }
+      break;
+    }
+    case "customer.subscription.updated":
+      if (user) {
+        user.stripeSubscriptionId = obj.id || user.stripeSubscriptionId;
+        if (obj.status) user.subStatus = obj.status;
+      }
+      break;
+    case "customer.subscription.deleted":
+      if (user) {
+        user.stripeSubscriptionId = obj.id || user.stripeSubscriptionId;
+        user.subStatus = "canceled";
+      }
+      break;
+    case "invoice.payment_failed":
+      if (user) user.subStatus = "past_due";
+      break;
+    default:
+      break; // other events: acknowledged, no state change
+  }
+  if (user) saveUsers();
+  return sendJson(res, 200, { received: true });
+}
+
+// ---- Paywall gate for /api/odds -------------------------------------------------------
+// The full payload is fetched and cached once; the free taste is sliced at
+// response time so subscribers and free visitors share the same cache.
+function gateOddsPayload(req, payload) {
+  if (!PAYWALL_ENABLED || isSubscribedUser(sessionUser(req))) return payload;
+  return {
+    ...payload,
+    games: (payload.games || []).slice(0, FREE_TASTE_GAMES),
+    meta: { ...payload.meta, paywallLimited: true },
+  };
+}
+
 
 const bookKey = (k) => BOOK_KEY_MAP[k] || k;
 const bookTitle = (b) => BOOK_TITLE_MAP[b.key] || b.title || bookKey(b.key);
@@ -231,7 +658,7 @@ const ageSeconds = (iso) => {
 };
 
 // ---- API handlers -----------------------------------------------------------
-async function handleOdds(res, url) {
+async function handleOdds(req, res, url) {
   const sport = url.searchParams.get("sport") || "basketball_nba";
   if (!SPORTS.has(sport)) {
     return sendJson(res, 400, { error: `Unknown sport: ${sport}` });
@@ -240,7 +667,7 @@ async function handleOdds(res, url) {
 
   const cacheKey = `odds:${sport}`;
   const cached = cacheGet(cacheKey);
-  if (cached) return sendJson(res, 200, { ...cached, meta: { ...cached.meta, cached: true } });
+  if (cached) return sendJson(res, 200, gateOddsPayload(req, { ...cached, meta: { ...cached.meta, cached: true } }));
 
   // All games, moneylines + spreads + totals across every US region
   // (12 credits per uncached call: 3 markets x 4 regions).
@@ -286,7 +713,7 @@ async function handleOdds(res, url) {
     },
   };
   cacheSet(cacheKey, payload, ODDS_TTL_MS);
-  return sendJson(res, 200, payload);
+  return sendJson(res, 200, gateOddsPayload(req, payload));
 }
 
 // Merge one event's bookmakers/markets/outcomes into two-sided prop rows.
@@ -349,7 +776,7 @@ function eventToPropRows(ev, requestedFamily) {
   return rows;
 }
 
-async function handleProps(res, url) {
+async function handleProps(req, res, url) {
   const sport = url.searchParams.get("sport") || "basketball_nba";
   const market = url.searchParams.get("market") || "player_points";
   if (!SPORTS.has(sport)) {
@@ -359,6 +786,11 @@ async function handleProps(res, url) {
     return sendJson(res, 400, { error: `Unknown prop market: ${market}` });
   }
   if (!API_KEY) return noKey(res);
+  // Paywall: props are subscribers-only (no free taste). Checked before
+  // any upstream call so a gated request never spends API credits.
+  if (PAYWALL_ENABLED && !isSubscribedUser(sessionUser(req))) {
+    return sendJson(res, 403, { error: "subscription_required" });
+  }
 
   const cacheKey = `props:${sport}:${market}`;
   const cached = cacheGet(cacheKey);
@@ -494,11 +926,20 @@ const server = http.createServer(async (req, res) => {
         app: "blackslip.",
         provider: "the-odds-api",
         keyConfigured: Boolean(API_KEY),
+        paywallEnabled: PAYWALL_ENABLED,
         time: new Date().toISOString(),
       });
     }
-    if (url.pathname === "/api/odds") return await handleOdds(res, url);
-    if (url.pathname === "/api/props") return await handleProps(res, url);
+    if (url.pathname === "/api/odds") return await handleOdds(req, res, url);
+    if (url.pathname === "/api/props") return await handleProps(req, res, url);
+    if (url.pathname === "/api/auth/signup" && req.method === "POST") return await handleSignup(req, res);
+    if (url.pathname === "/api/auth/login" && req.method === "POST") return await handleLogin(req, res);
+    if (url.pathname === "/api/auth/logout" && req.method === "POST") return handleLogout(req, res);
+    if (url.pathname === "/api/auth/me") return handleMe(req, res);
+    if (url.pathname === "/api/access") return handleAccess(req, res);
+    if (url.pathname === "/api/checkout" && req.method === "POST") return await handleCheckout(req, res);
+    if (url.pathname === "/api/portal" && req.method === "POST") return await handlePortal(req, res);
+    if (url.pathname === "/api/stripe/webhook" && req.method === "POST") return await handleWebhook(req, res);
     if (url.pathname.startsWith("/api/")) {
       return sendJson(res, 404, { error: "Unknown API endpoint" });
     }
@@ -516,4 +957,12 @@ server.listen(PORT, () => {
       ? "The Odds API key: configured (keyed odds + props)"
       : "The Odds API key: NOT set — odds and props will 503 (no preview on this provider). Set ODDS_API_KEY to enable."
   );
+  console.log(
+    PAYWALL_ENABLED
+      ? "Paywall: ENABLED — accounts, checkout and subscription gating are live."
+      : "Paywall: DISABLED — board serves open like v1. Set STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and SESSION_SECRET to enable."
+  );
+  if (PAYWALL_ENABLED && !STRIPE_WEBHOOK_SECRET) {
+    console.log("WARNING: STRIPE_WEBHOOK_SECRET is not set — webhook sync is off, so subscription status changes will not arrive.");
+  }
 });
