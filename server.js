@@ -101,6 +101,22 @@
  * handlers that use it are async in v3. Endpoints, envelopes, status
  * codes and paywall behavior are otherwise identical to v2.
  * New env var: DATABASE_URL. See V3_NOTES.md.
+ *
+ * ---- v4 additions (this file) -------------------------------------------
+ * Owner free-access bypass: if the OWNER_EMAILS env var lists an
+ * account's email (comma-separated, case-insensitive), that logged-in
+ * account is treated as subscribed everywhere subscription is checked —
+ * no Stripe subscription is needed or created for the owner.
+ *   - The decision is made on the server from the account's stored
+ *     email only (via the signed session -> user lookup). It is NEVER
+ *     taken from a client-supplied flag, header, or query param.
+ *   - /api/access and /api/auth/me additionally report "owner": true
+ *     for owner accounts (false / absent-equivalent for everyone else),
+ *     so the frontend could badge the account later; no frontend
+ *     change is required.
+ *   - If OWNER_EMAILS is unset or empty, behavior is exactly v3.
+ *   - Anonymous visitors and non-owner accounts are unaffected.
+ * New env var: OWNER_EMAILS. See V4_NOTES.md.
  */
 "use strict";
 
@@ -278,6 +294,17 @@ const FREE_TASTE_GAMES = 3;
 // The paywall is active only when the secrets it needs exist. Without them
 // the server boots and serves the open board exactly like v1.
 const PAYWALL_ENABLED = Boolean(STRIPE_SECRET_KEY && SESSION_SECRET);
+// v4: owner free-access bypass. Comma-separated list of account emails
+// that are always treated as subscribed. Parsed once at boot, trimmed
+// and lowercased; account emails are stored lowercased at signup, and
+// the comparison lowercases again, so matching is case-insensitive.
+// Empty/unset -> empty set -> behavior is exactly v3.
+const OWNER_EMAILS = new Set(
+  (process.env.OWNER_EMAILS || "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 const USERS_FILE = path.join(DATA_DIR, "users.json");
 const DATABASE_URL = (process.env.DATABASE_URL || "").trim();
@@ -465,7 +492,19 @@ async function sessionUser(req) {
   const s = readSession(req);
   return s ? findUserById(s.uid) : null;
 }
+function isOwnerUser(user) {
+  // v4: decided ONLY from the account's stored email (reached via the
+  // signed session cookie -> user record). Never from anything the
+  // client sends in a request body, header, or query string.
+  return Boolean(
+    user && user.email && OWNER_EMAILS.has(String(user.email).trim().toLowerCase())
+  );
+}
 function isSubscribedUser(user) {
+  // v4: owner accounts are treated as subscribed everywhere this is
+  // checked (access/me, odds slicing, props gate) — no Stripe
+  // subscription is needed or created for them.
+  if (isOwnerUser(user)) return true;
   // past_due and canceled do NOT unlock the board; the webhook keeps
   // subStatus synced with Stripe's own status string.
   return Boolean(user && (user.subStatus === "active" || user.subStatus === "trialing"));
@@ -592,7 +631,8 @@ async function handleSignup(req, res) {
   };
   await createUser(user);
   startSession(req, res, user.id);
-  return sendJson(res, 200, { ok: true, subscribed: false });
+  // v4: an owner-email signup is subscribed from the first response.
+  return sendJson(res, 200, { ok: true, subscribed: isSubscribedUser(user) });
 }
 
 async function handleLogin(req, res) {
@@ -619,6 +659,9 @@ async function handleMe(req, res) {
     loggedIn: Boolean(user),
     email: user ? user.email : null,
     subscribed: isSubscribedUser(user),
+    // v4: true only for a logged-in owner account (server-side email
+    // match); false for everyone else, including anonymous visitors.
+    owner: isOwnerUser(user),
     paywallEnabled: PAYWALL_ENABLED,
   });
 }
@@ -630,6 +673,8 @@ async function handleAccess(req, res) {
     // With the paywall disabled there is nothing to unlock: report
     // subscribed=true so the frontend never gates the open board.
     subscribed: PAYWALL_ENABLED ? isSubscribedUser(user) : true,
+    // v4: see handleMe.
+    owner: isOwnerUser(user),
     paywallEnabled: PAYWALL_ENABLED,
   });
 }
@@ -1095,5 +1140,10 @@ initUserStore().then(() => server.listen(PORT, () => {
   if (PAYWALL_ENABLED && !STRIPE_WEBHOOK_SECRET) {
     console.log("WARNING: STRIPE_WEBHOOK_SECRET is not set — webhook sync is off, so subscription status changes will not arrive.");
   }
+  console.log(
+    OWNER_EMAILS.size
+      ? `Owner bypass: ENABLED for ${OWNER_EMAILS.size} email(s) in OWNER_EMAILS — those accounts are treated as subscribed with no Stripe subscription.`
+      : "Owner bypass: off (OWNER_EMAILS not set)."
+  );
   console.log(`User store backend: ${storeBackend}`);
 }));
